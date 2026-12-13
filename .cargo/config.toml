@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-msvc]
+# No Visual C++ runtime to install, and system libraries only ever load from System32.
+rustflags = ["-Ctarget-feature=+crt-static", "-Clink-arg=/DEPENDENTLOADFLAG:0x800"]

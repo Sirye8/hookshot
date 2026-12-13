@@ -1,0 +1,8 @@
+This file makes Hookshot portable: settings and the list of uploads are kept in
+the "data" folder next to Hookshot.exe instead of in your user profile.
+
+Your ImgBB, Catbox and DeepL keys are encrypted for your Windows account, so
+you'll have to enter them again on another PC.
+
+Before you delete this folder, run "Hookshot.exe --uninstall" once. It quits
+Hookshot and undoes what it changed in Windows, such as starting with Windows.
