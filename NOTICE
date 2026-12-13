@@ -1,0 +1,50 @@
+Hookshot is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License, version 3, as published by the Free
+Software Foundation.
+
+Hookshot is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+Hookshot. If not, see <https://www.gnu.org/licenses/>.
+
+Copyright (c) 2026 Youssef M. (Sirye8)
+Source code: <https://github.com/Sirye8/hookshot>
+
+---
+
+Third-party code built into Hookshot. Where a project offers a choice of
+licenses, Hookshot uses it under the MIT License.
+
+- serde and serde_core (MIT License)
+  <https://github.com/serde-rs/serde>, see licenses/LICENSE-serde
+
+- serde_json (MIT License)
+  <https://github.com/serde-rs/json>, see licenses/LICENSE-serde_json
+
+- itoa (MIT License)
+  <https://github.com/dtolnay/itoa>, see licenses/LICENSE-itoa
+
+- zmij (MIT License)
+  <https://github.com/dtolnay/zmij>, see licenses/LICENSE-zmij
+
+- memchr (MIT License)
+  Copyright (c) 2015 Andrew Gallant
+  <https://github.com/BurntSushi/memchr>, see licenses/LICENSE-memchr
+
+- windows-rs (MIT License)
+  Copyright (c) Microsoft Corporation
+  <https://github.com/microsoft/windows-rs>, see licenses/LICENSE-windows-rs
+
+An installed copy has all of these texts in THIRD-PARTY.txt.
+
+---
+
+Online services Hookshot can use when you ask it to. None of them made or
+endorses Hookshot, and each has its own terms:
+
+- Uploading: kappalol, Litterbox, Catbox, tmpfiles.org, ImgBB
+- Translating: Google Translate, MyMemory, DeepL
+
+Windows and Snipping Tool are trademarks of Microsoft Corporation.
