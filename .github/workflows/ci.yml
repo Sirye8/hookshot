@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Windows target
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup update stable && rustup default stable
+          rustup target add x86_64-pc-windows-gnu
+      - name: Check the code and its tests for Windows
+        run: cargo check --locked --all-targets --target x86_64-pc-windows-gnu
+
+  # The tests call Windows itself, so they can only run there.
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+      - name: Run the tests
+        run: cargo test --locked
+      - name: Build the release files
+        run: ./scripts/package.ps1
+        shell: pwsh
