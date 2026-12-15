@@ -20,7 +20,7 @@ $env:HOOKSHOT_DATA = "$env:TEMP\hookshot-test"
 cargo run
 ```
 
-Only one copy runs at a time, so quit an installed Hookshot from its tray icon first. Options that change Windows itself, such as starting with Windows, still apply to your account.
+This copy runs beside an installed Hookshot. Options that change Windows itself, such as starting with Windows, still apply to your account, so leave those off while you test.
 
 ## Make the release files
 

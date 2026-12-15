@@ -59,7 +59,8 @@ fn main() {
     }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _one = CreateMutexW(None, true, w!("Local\\Hookshot.Running"));
+        let name = if app::test_copy() { w!("Local\\Hookshot.Test") } else { w!("Local\\Hookshot.Running") };
+        let _one = CreateMutexW(None, true, name);
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // The other copy may still be starting up.
             for _ in 0..20 {

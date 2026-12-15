@@ -133,7 +133,13 @@ pub fn post(e: Ev) {
 
 const WM_EVENT: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
-pub const CLASS: PCWSTR = w!("HookshotMain");
+/// A copy started with its own data folder (HOOKSHOT_DATA) runs beside an installed one.
+pub fn test_copy() -> bool {
+    std::env::var_os("HOOKSHOT_DATA").is_some()
+}
+fn class() -> PCWSTR {
+    if test_copy() { w!("HookshotTest") } else { w!("HookshotMain") }
+}
 const T_CLIP: usize = 1;
 const T_FILE: usize = 2;
 const T_HOUR: usize = 3;
@@ -183,12 +189,12 @@ pub fn run(first: Vec<String>) -> Result<()> {
         let c = WNDCLASSW {
             lpfnWndProc: Some(main_proc),
             hInstance: win::instance(),
-            lpszClassName: CLASS,
+            lpszClassName: class(),
             ..Default::default()
         };
         RegisterClassW(&c);
         let style = WINDOW_STYLE(0);
-        let h = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Hookshot"), style, 0, 0, 0, 0, None, None, Some(c.hInstance), None)?;
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW, class(), w!("Hookshot"), style, 0, 0, 0, 0, None, None, Some(c.hInstance), None)?;
         MAIN.store(h.0 as isize, Ordering::Relaxed);
         AddClipboardFormatListener(h)?;
         SetWinEventHook(
@@ -243,7 +249,7 @@ fn command(args: &[String], new_user: bool) {
 /// Pass our arguments to the copy that is already running.
 pub fn forward(args: &[String]) -> bool {
     unsafe {
-        let Ok(h) = FindWindowW(CLASS, PCWSTR::null()) else { return false };
+        let Ok(h) = FindWindowW(class(), PCWSTR::null()) else { return false };
         if args.first().is_some_and(|a| a == "--background") {
             return true;
         }
