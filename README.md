@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://github.com/Sirye8/hookshot/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Sirye8/hookshot?label=release"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
+  <a href="https://github.com/Sirye8/hookshot/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Sirye8/hookshot/total"></a>
   <img alt="Windows 11" src="https://img.shields.io/badge/platform-Windows%2011-lightgrey">
 </p>
 
@@ -16,6 +17,10 @@
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="docs/user-guide.md">User guide</a>
+</p>
+
+<p align="center">
+  <img alt="The Hookshot popup after an upload, with the link copied" src="docs/images/popup-done.png" width="392">
 </p>
 
 ## Why
@@ -35,6 +40,11 @@ Nothing is uploaded until you press **Upload**, unless you tell Hookshot to do i
 - **Pastes as a picture and as a file.** Paste a snip into a chat or straight into a folder.
 - **Themes.** Eight of them, including OLED black, or it follows Windows. You can change the blur, transparency, accent colour and popup layout too.
 - **Small.** It's a single 1.3 MB program that waits in the tray. Hookshot itself has no account, ads or tracking.
+
+<p align="center">
+  <img alt="The editor with numbered steps, a highlight and an arrow" src="docs/images/editor.png" width="49%">
+  <img alt="The text preview showing the snip translated into Portuguese" src="docs/images/translated.png" width="49%">
+</p>
 
 ## Install
 

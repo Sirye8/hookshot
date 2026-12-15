@@ -13,9 +13,13 @@
 
 Click the tray icon to open the settings. Every page has a **Reset this page** button, and the search box finds options on all pages. A small **?** next to an option means there's an explanation: rest the mouse on it.
 
+<img alt="The settings window, open at the list of uploads" src="images/panel.png" width="640">
+
 ## The popup
 
 The popup shows up after each snip and waits 7 seconds for an answer. While your mouse is on it, the time stands still.
+
+<img alt="The popup while a snip uploads" src="images/popup-uploading.png" width="392">
 
 Under **Popup** you can change its layout (Card, Compact or Large), position, size, buttons, timing, motion and sounds. With more than one screen, **Show on** decides where it appears:
 
@@ -70,6 +74,8 @@ Hookshot needs its list of uploads for this. If you turn off **Remember upload h
 
 ## The editor
 
+<img alt="The editor" src="images/editor.png" width="640">
+
 Each tool has a letter. You can change the letters under **Editor**.
 
 | Tool | Key | Tool | Key |
@@ -98,6 +104,8 @@ To hide passwords or names, set the blur tool to **Cover**. Blurred or pixelated
 ## Text and translation
 
 **Copy text** opens a preview with the text Windows found. Select it on the picture like in a document, or press **Copy all**. Windows reads the text on your PC, so this works offline.
+
+<img alt="The text preview with the found text marked on the picture" src="images/reader.png" width="640">
 
 Windows can read the languages you have installed. To add one, go to **Text and translation** and choose **Add a language**. It's a free add-on from Microsoft, and Windows asks for your permission.
 
