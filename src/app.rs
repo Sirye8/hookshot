@@ -137,6 +137,10 @@ const WM_TRAY: u32 = WM_APP + 2;
 pub fn test_copy() -> bool {
     std::env::var_os("HOOKSHOT_DATA").is_some()
 }
+/// The lock that keeps a second copy from starting.
+pub fn lock_name() -> PCWSTR {
+    if test_copy() { w!("Local\\Hookshot.Test") } else { w!("Local\\Hookshot.Running") }
+}
 fn class() -> PCWSTR {
     if test_copy() { w!("HookshotTest") } else { w!("HookshotMain") }
 }

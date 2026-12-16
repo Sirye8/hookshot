@@ -162,6 +162,14 @@ pub fn register_app(exe: &Path, dir: &Path, version: &str, kb: u32) {
         set_value(APPS, name, REG_DWORD, &n.to_le_bytes());
     }
 }
+/// The version Windows lists as installed, if any.
+pub fn installed_version() -> Option<String> {
+    let (mut b, mut n) = ([0u16; 64], 128u32);
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(APPS), w!("DisplayVersion"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n))
+    };
+    (r == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1)]))
+}
 pub fn unregister_app() {
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(APPS));
