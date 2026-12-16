@@ -1052,7 +1052,7 @@ impl Panel {
 
     fn general(&mut self, f: &mut Form, c: &mut Config) {
         if self.new_user {
-            f.note("Hookshot is running. Take a snip with Win + Shift + S and it asks whether to upload it, edit it or copy its text.");
+            f.note("Hookshot is running. Take a snip with PrtSc or Win + Shift + S and it asks whether to upload it, edit it or copy its text.");
             f.group("One thing to decide");
             f.toggle(
                 "Use Hookshot instead of Snipping Tool's notification",
@@ -1104,7 +1104,7 @@ impl Panel {
         let (s, t) = (f.ui.s, *f.ui.t);
         if list.is_empty() {
             let text = if c.history {
-                "Uploads show up here so you can copy a link again or delete the picture. Take a snip with Win + Shift + S, or drop a picture on this window."
+                "Uploads show up here so you can copy a link again or delete the picture. Take a snip with PrtSc or Win + Shift + S, or drop a picture on this window."
             } else {
                 "Upload history is off. Turn it on under Uploading to copy links again or delete uploads later."
             };

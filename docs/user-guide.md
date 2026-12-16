@@ -17,7 +17,7 @@ Click the tray icon to open the settings. Every page has a **Reset this page** b
 
 ## The popup
 
-The popup shows up after each snip and waits 7 seconds for an answer. While your mouse is on it, the time stands still.
+The popup shows up after each snip and waits 7 seconds for an answer. While your mouse is on it, the time stands still. To get rid of it sooner, click **×** or drag it off to the side, like a Windows notification. Dragging the picture itself drags the picture out instead.
 
 <img alt="The popup while a snip uploads" src="images/popup-uploading.png" width="392">
 

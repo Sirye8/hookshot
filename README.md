@@ -50,7 +50,7 @@ Nothing is uploaded until you press **Upload**, unless you tell Hookshot to do i
 
 1. Download `Hookshot-1.0-setup.exe` from the [latest release](https://github.com/Sirye8/hookshot/releases/latest) and run it. It installs for your account only and needs no administrator rights.
 2. Windows may say it doesn't know the program, because it isn't signed. Choose **More info**, then **Run anyway**.
-3. Take a snip with **Win + Shift + S**. The popup shows up in the corner.
+3. Take a snip with **PrtSc** or **Win + Shift + S**. The popup shows up in the corner.
 
 **No installation wanted?** Download `Hookshot-1.0-portable.zip`, unpack it and start `Hookshot.exe`. Its settings stay in that folder.
 
@@ -62,7 +62,7 @@ Hookshot needs 64-bit Windows 11. It may work on Windows 10, but that hasn't bee
 
 ## Usage
 
-Take a snip with **Win + Shift + S**, **PrtSc** or the Snipping Tool app, or press **Win + PrtSc** for the whole screen. Then use the popup:
+Take a snip with **PrtSc**, **Win + Shift + S** or the Snipping Tool app, or press **Win + PrtSc** for the whole screen. Then use the popup:
 
 | Button | What it does |
 | --- | --- |
