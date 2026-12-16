@@ -1,6 +1,6 @@
 [package]
 name = "hookshot"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Upload, edit, read and translate your Snipping Tool snips from a small popup"

@@ -48,11 +48,11 @@ Nothing is uploaded until you press **Upload**, unless you tell Hookshot to do i
 
 ## Install
 
-1. Download `Hookshot-1.0-setup.exe` from the [latest release](https://github.com/Sirye8/hookshot/releases/latest) and run it. It installs for your account only and needs no administrator rights.
+1. Download `Hookshot-1.1-setup.exe` from the [latest release](https://github.com/Sirye8/hookshot/releases/latest) and run it. It installs for your account only and needs no administrator rights.
 2. Windows may say it doesn't know the program, because it isn't signed. Choose **More info**, then **Run anyway**.
 3. Take a snip with **PrtSc** or **Win + Shift + S**. The popup shows up in the corner.
 
-**No installation wanted?** Download `Hookshot-1.0-portable.zip`, unpack it and start `Hookshot.exe`. Its settings stay in that folder.
+**No installation wanted?** Download `Hookshot-1.1-portable.zip`, unpack it and start `Hookshot.exe`. Its settings stay in that folder.
 
 **Updating?** Run the new setup file. Your settings and list of uploads stay.
 

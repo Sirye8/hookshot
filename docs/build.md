@@ -34,7 +34,7 @@ The setup file is the program itself. When its name contains "setup", it copies 
 
 | Command | What it does |
 | --- | --- |
-| `Hookshot-1.0-setup.exe --silent` | Installs or updates without asking |
+| `Hookshot-1.1-setup.exe --silent` | Installs or updates without asking |
 | `Hookshot.exe --uninstall` | Removes it and undoes its changes to Windows |
 | `Hookshot.exe --uninstall --silent` | The same without asking; your settings stay |
 | `Hookshot.exe --upload <file>` | Uploads a picture |
