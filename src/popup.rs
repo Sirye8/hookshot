@@ -53,6 +53,12 @@ pub struct Popup {
     y: Option<f32>,
     closing: bool,
     press: Option<(f32, f32)>,
+    /// Swiping it away: where the press started on screen, how far it has moved and how fast.
+    swipe_from: Option<POINT>,
+    swiping: bool,
+    dx: f32,
+    speed: f32,
+    flung: bool,
     /// Last position, size and opacity given to Windows.
     placed: Option<(i32, i32, i32, i32, u8)>,
 }
@@ -97,6 +103,11 @@ impl Popup {
             y: None,
             closing: false,
             press: None,
+            swipe_from: None,
+            swiping: false,
+            dx: 0.0,
+            speed: 0.0,
+            flung: false,
             placed: None,
             state,
         }));
@@ -232,6 +243,7 @@ impl Popup {
         let (w, ht, m) = ((g.w * k).round() as i32, (g.h * k).round() as i32, (c.margin * k).round() as i32);
         let a = info.rcWork;
         use Position::*;
+        let out = if matches!(c.position, BottomLeft | TopLeft) { -1.0 } else { 1.0 };
         let x = match c.position {
             BottomRight | TopRight => a.right - w - m,
             BottomLeft | TopLeft => a.left + m,
@@ -250,7 +262,10 @@ impl Popup {
         let cur = if (y - cur).abs() < 1.0 || c.motion == Motion::Off { y } else { cur + (y - cur) * 0.22 };
         self.y = Some(cur);
         let slide = if c.motion == Motion::Slide { (1.0 - self.show) * 28.0 * k * if down { -1.0 } else { 1.0 } } else { 0.0 };
-        let to = (x, (cur + slide).round() as i32, w, ht, (self.show * 255.0).round() as u8);
+        // Swiped aside: move along and fade a little.
+        let x = x + (self.dx * out).round() as i32;
+        let left = 1.0 - (self.dx / w as f32).clamp(0.0, 1.0) * 0.6;
+        let to = (x, (cur + slide).round() as i32, w, ht, (self.show * left * 255.0).round() as u8);
         // Asking Windows for what it already has still makes it repaint us.
         if self.placed.replace(to) != Some(to) {
             unsafe {
@@ -259,6 +274,48 @@ impl Popup {
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), to.4, LWA_ALPHA);
             }
         }
+    }
+
+    /// Drag it sideways to dismiss it, like Windows' own notifications. True once it's gone.
+    fn swipe(&mut self, c: &Config, dt: f32) -> bool {
+        let out = if matches!(c.position, Position::BottomLeft | Position::TopLeft) { -1.0 } else { 1.0 };
+        let k = self.factor(c);
+        let width = Self::geo(c).w * k;
+        // The picture has its own drag: it drags the picture out.
+        if self.input.pressed && !self.closing && !Self::geo(c).thumb.has(self.input.x, self.input.y) {
+            self.swipe_from = Some(win::cursor());
+        }
+        if let Some(p0) = self.swipe_from {
+            let p = win::cursor();
+            let (d, across) = ((p.x - p0.x) as f32 * out, (p.y - p0.y).abs() as f32);
+            if !self.swiping && d > 8.0 * k && d > across {
+                self.swiping = true;
+            }
+            if self.swiping {
+                // The other way only gives a little.
+                let to = if d < 0.0 { d * 0.2 } else { d };
+                self.speed = (to - self.dx) / dt.max(0.004);
+                self.dx = to;
+                // Nothing under the pointer counts as clicked after a swipe.
+                (self.input.x, self.input.y) = (-1000.0, -1000.0);
+            }
+            if self.input.released {
+                self.swipe_from = None;
+                if self.swiping {
+                    self.swiping = false;
+                    self.flung = self.dx > width * 0.35 || (self.speed > 900.0 * k && self.dx > 12.0 * k);
+                }
+            }
+        }
+        if !self.swiping {
+            let to = if self.flung { width + 48.0 * k } else { 0.0 };
+            self.dx += (to - self.dx) * (1.0 - (-dt * 20.0).exp());
+            if (to - self.dx).abs() < 1.0 {
+                self.dx = to;
+                return self.flung;
+            }
+        }
+        false
     }
 
     fn act(&self, a: Act) {
@@ -307,6 +364,12 @@ impl View for Popup {
             self.show = to;
         }
         if self.closing && self.show == 0.0 {
+            return Next::Close;
+        }
+        if self.swipe(&c, dt) {
+            if matches!(self.state, State::Uploading { .. }) {
+                self.act(Act::Cancel);
+            }
             return Next::Close;
         }
         self.place(h, &c);
@@ -522,7 +585,7 @@ impl View for Popup {
             crate::log(&format!("popup lost its surface: {e}"));
             (self.surface, self.bitmap) = (None, None);
         }
-        if !settled || self.mem.busy || self.closing {
+        if !settled || self.mem.busy || self.closing || self.swipe_from.is_some() || self.dx != 0.0 {
             Next::Now
         } else if waiting || (c.hover_pause && self.input.inside) {
             Next::Idle
