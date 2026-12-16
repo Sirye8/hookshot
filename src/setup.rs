@@ -84,7 +84,7 @@ pub fn install(args: &[String]) {
         let text = if to.exists() {
             format!("Update Hookshot to version {VERSION}?\n\nYour settings and upload history stay as they are.")
         } else {
-            format!("Install Hookshot {VERSION}?\n\nIt's installed for your account only and needs no administrator rights. You can remove it any time from Windows' installed apps.")
+            format!("Install Hookshot {VERSION}?\n\nIt's installed just for you. You can remove it any time from Installed apps in Windows Settings.")
         };
         if ask(&text, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK {
             return;
