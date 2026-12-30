@@ -335,7 +335,7 @@ impl Panel {
         f.group("PrtSc key");
         f.toggle(
             "Open the snipping overlay with PrtSc",
-            "Does the same as Win + Shift + S, including in older programs and ones run as administrator.",
+            "Does the same as Win + Shift + S, including in older programs.",
             &mut c.prtsc,
         );
         if c.prtsc {
@@ -352,7 +352,7 @@ impl Panel {
             (_, Some(Do::Install)) => "It wasn't installed. Windows needs your permission for that.",
             (_, Some(Do::Remove)) => "It wasn't removed. Windows needs your permission for that.",
             (_, Some(Do::Restart)) => "It didn't start. Installing it again usually helps.",
-            (Some(Missing), _) => "Not installed. PrtSc may do nothing in Task Manager and similar programs. Win + Shift + S always works.",
+            (Some(Missing), _) => "Not installed. Windows handles PrtSc in Task Manager and similar programs, and that doesn't work on every PC. Win + Shift + S always does.",
             (Some(NoAdmin), _) => "Needs a Windows account that is an administrator. Win + Shift + S works without it.",
             (Some(Running), _) => "Running. PrtSc works over administrator programs too.",
             (Some(Stopped), _) => "Installed, but not running.",
