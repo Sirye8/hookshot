@@ -260,7 +260,8 @@ mod tests {
     }
     #[test]
     fn one_look_turns_into_the_other_without_a_jump() {
-        let usual = Theme::resolve(&Config { theme: ThemeId::Dark, ..Default::default() }, None);
+        // Windows may have animations turned off, as on a build server. This test is about when they're on.
+        let usual = Theme { still: false, ..Theme::resolve(&Config { theme: ThemeId::Dark, ..Default::default() }, None) };
         let c = Config { smooth: true, sm_follow: false, sm_anim: crate::config::SmAnim::On, ..Default::default() };
         let smooth = Theme::resolve(&c, None);
         for (a, b) in [(usual, smooth), (smooth, usual)] {
