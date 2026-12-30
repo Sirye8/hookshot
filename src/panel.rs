@@ -728,7 +728,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Popup => &[
             "popup", "layout", "position", "margin_x", "margin_y", "monitor", "scale", "delay", "seconds", "done_seconds", "fail_seconds",
             "hover_pause", "countdown", "show_info", "click", "drag", "btn_edit", "btn_text", "btn_translate", "btn_pin", "btn_folder",
-            "btn_delete", "done_open", "done_image", "done_time", "done_delete", "motion", "speed", "sound", "sound_snip", "sound_done",
+            "btn_delete", "done_open", "done_image", "done_time", "done_delete", "motion", "magnet", "speed", "sound", "sound_snip", "sound_done",
             "volume", "max_stack", "hide_fullscreen", "hide_from_capture",
         ],
         Page::Editor => &[
@@ -831,7 +831,10 @@ fn popup(f: &mut Form, c: &mut Config) {
     f.toggle("Choose when it's deleted", "", &mut c.done_time);
     f.toggle("Delete it online", "", &mut c.done_delete);
     f.group("Motion and sound");
-    f.choice("Animation", "", &mut c.motion);
+    f.choice("Animation", "Magnetic pulls the popup out of the edge as a small drop that snaps to its full size.", &mut c.motion);
+    if c.motion == Motion::Magnet {
+        f.choice("Comes out of", "The edge of the screen it starts from. Nearest depends on where the popup is shown.", &mut c.magnet);
+    }
     if c.motion != Motion::Off {
         let v = percent(c.speed);
         f.slider("Animation speed", "", &mut c.speed, 0.5, 2.0, 0.1, v);

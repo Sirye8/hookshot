@@ -41,7 +41,8 @@ choice!(Layout { Card = "Card", Compact = "Compact", Large = "Large" });
 choice!(Position { BottomRight = "Bottom right", BottomCenter = "Bottom centre", BottomLeft = "Bottom left",
     TopRight = "Top right", TopCenter = "Top centre", TopLeft = "Top left", Cursor = "Next to the cursor" });
 choice!(MonitorPick { Snip = "The display I snipped on", Primary = "Primary display" });
-choice!(Motion { Slide = "Slide", Fade = "Fade", Off = "None" });
+choice!(Motion { Slide = "Slide", Magnet = "Magnetic", Fade = "Fade", Off = "None" });
+choice!(Edge { Near = "Nearest", Right = "Right", Bottom = "Bottom", Left = "Left", Top = "Top" });
 choice!(Action { Ask = "Ask me", Upload = "Upload right away", Ignore = "Do nothing" });
 choice!(LinkFormat { Plain = "Plain link", Markdown = "Markdown image", Html = "HTML image", BbCode = "BBCode image" });
 choice!(AfterUpload { Link = "Link only", Both = "Link and image", Nothing = "Nothing" });
@@ -248,6 +249,8 @@ pub struct Config {
     pub hide_fullscreen: bool,
     pub hide_from_capture: bool,
     pub motion: Motion,
+    /// Where a magnetic popup comes out of the screen.
+    pub magnet: Edge,
     pub sound: bool,
     pub sound_snip: bool,
     pub sound_done: bool,
@@ -415,7 +418,7 @@ impl Default for Config {
             prtsc: true, prtsc_skip_fullscreen: true, prtsc_exclude: vec![],
             layout: Layout::Card, position: Position::BottomRight, monitor: MonitorPick::Snip, margin_x: 16.0, margin_y: 16.0,
             scale: 1.0, seconds: 7.0, done_seconds: 4.0, hover_pause: true, countdown: true, max_stack: 3,
-            hide_fullscreen: true, hide_from_capture: true, motion: Motion::Slide, sound: false,
+            hide_fullscreen: true, hide_from_capture: true, motion: Motion::Slide, magnet: Edge::Near, sound: false,
             sound_snip: true, sound_done: true, volume: 0.5, delay: 0.0, speed: 1.0, fail_seconds: 8.0, click: Click::View,
             drag: DragPicture::Out, show_info: true, btn_translate: false, done_open: true, done_image: true, done_time: true, done_delete: true,
             btn_edit: true, btn_text: true, btn_pin: true, btn_folder: false, btn_delete: false,

@@ -56,6 +56,8 @@ pub struct Glass {
     back: SpriteVisual,
     shape: CompositionRoundedRectangleGeometry,
     content: SpriteVisual,
+    /// It has another shape than what is drawn.
+    pulled: std::cell::Cell<bool>,
 }
 impl Glass {
     /// `swap` holds what we draw. `live`: how much stronger the colours behind it get, or no blur at all.
@@ -93,7 +95,7 @@ impl Glass {
         content.SetBrush(&brush)?;
         root.Children()?.InsertAtTop(&content)?;
         target.SetRoot(&root)?;
-        Ok(Glass { compositor: c, _target: target, root, back, shape, content })
+        Ok(Glass { compositor: c, _target: target, root, back, shape, content, pulled: Default::default() })
     }
     /// Everything in pixels. `scale` shrinks it towards its middle.
     pub fn set(&self, (w, h): (u32, u32), rad: f32, scale: f32, opacity: f32) -> Result<()> {
@@ -103,6 +105,10 @@ impl Glass {
     pub fn turn(&self, (w, h): (u32, u32), rad: f32, scale: f32, opacity: f32, degrees: f32) -> Result<()> {
         let (w, h) = (w as f32, h as f32);
         let size = Vector2 { x: w, y: h };
+        if self.pulled.take() {
+            self.root.SetClip(None)?;
+            self.content.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
+        }
         self.shape.SetSize(size)?;
         let rad = rad.min(w / 2.0).min(h / 2.0);
         self.shape.SetCornerRadius(Vector2 { x: rad, y: rad })?;
@@ -111,6 +117,22 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { x: w / 2.0, y: h / 2.0, z: 0.0 })?;
         self.root.SetScale(Vector3 { x: scale, y: scale, z: 1.0 })?;
         self.root.SetRotationAngleInDegrees(degrees)?;
+        self.root.SetOpacity(opacity)
+    }
+    /// What is drawn, `(w, h)` large, is squeezed or stretched to `inner` and seen through `to`,
+    /// which has round corners of its own.
+    pub fn pull(&self, (w, h): (u32, u32), to: (f32, f32), inner: (f32, f32), rad: f32, opacity: f32) -> Result<()> {
+        let size = Vector2 { x: to.0, y: to.1 };
+        self.shape.SetSize(size)?;
+        self.shape.SetCornerRadius(Vector2 { x: rad, y: rad })?;
+        self.back.SetSize(size)?;
+        self.root.SetSize(size)?;
+        self.content.SetSize(Vector2 { x: w as f32, y: h as f32 })?;
+        self.content.SetScale(Vector3 { x: inner.0 / w as f32, y: inner.1 / h as f32, z: 1.0 })?;
+        self.root.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
+        if !self.pulled.replace(true) {
+            self.root.SetClip(&self.compositor.CreateGeometricClipWithGeometry(&self.shape)?)?;
+        }
         self.root.SetOpacity(opacity)
     }
 }

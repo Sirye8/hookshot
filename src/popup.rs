@@ -2,10 +2,10 @@
 use crate::{
     afloat::{Flight, Glow, Held},
     app::{Act, Ev, Snip, post},
-    config::{self, AfterUpload, Choice, Click, Config, Corners, DragPicture, Layout, MonitorPick, Motion, Position, Service},
+    config::{self, AfterUpload, Choice, Click, Config, Corners, DragPicture, Edge, Layout, MonitorPick, Motion, Position, Service},
     gfx::*,
     history,
-    motion::{self, BOUNCE, FEEDBACK, FOLLOW, Moving, SINK, VERSE, emerge},
+    motion::{self, BOUNCE, FEEDBACK, FOLLOW, Magnet, Moving, SINK, Side, VERSE, emerge},
     smooth::{self, Shadow, Smooth},
     theme::{Morph, Theme},
     ui::*,
@@ -70,7 +70,15 @@ pub struct Popup {
     step: f32,
     morph: Option<Morph>,
     stage: Stage,
+    /// On its way out of the edge of the screen, with the magnetic animation.
+    magnet: Magnet,
+    /// Where it belongs, in pixels, however far it has come.
+    home: (i32, i32, i32, i32),
+    /// How large it was a moment ago.
+    size: (f32, f32),
     flight: Option<Flight>,
+    /// It has arrived, and stays until the popup shows the picture itself.
+    landed: Option<Flight>,
     held: Option<Held>,
     glow: Option<Glow>,
     /// The words that are on their way out, those there now, and since when.
@@ -151,7 +159,11 @@ impl Popup {
             step: 0.0,
             morph: None,
             stage: Stage::default(),
+            magnet: Magnet::new(c.motion != Motion::Magnet),
+            home: (0, 0, 1, 1),
+            size: (0.0, 0.0),
             flight: None,
+            landed: None,
             held: None,
             glow: None,
             was: None,
@@ -289,7 +301,9 @@ impl Popup {
             }
         }
         g.t += dt;
-        if still {
+        if c.motion == Motion::Magnet {
+            (self.show, g.off, g.size) = (self.magnet.go(self.closing, x.springy, if still { 1000.0 } else { dt }), Moving::default(), 1.0);
+        } else if still {
             (self.show, g.off, g.size) = (if self.closing { 0.0 } else { 1.0 }, Moving::default(), 1.0);
         } else if self.closing {
             let k = (g.t / if slides { motion::SINKING } else { motion::LEAVE }).min(1.0);
@@ -320,10 +334,11 @@ impl Popup {
         if self.glow.as_mut().is_some_and(|g| g.step(quick)) {
             self.glow = None;
         }
+        self.landed = None;
         if self.flight.is_some() {
             let to = self.thumb_px(c);
             if self.closing || self.flight.as_mut().is_some_and(|f| f.step(quick, (to.0, to.1))) {
-                self.flight = None;
+                self.landed = self.flight.take();
                 // It gives way for a moment as the snip lands.
                 if std::mem::take(&mut self.stage.waits) && !self.closing {
                     self.stage.press = Moving::at(1.0);
@@ -340,7 +355,7 @@ impl Popup {
     fn thumb_px(&self, c: &Config) -> (f32, f32, f32) {
         let (k, g) = (self.factor(c), Self::geo(c));
         let a = g.thumb.inset(1.0).fit(self.thumb.w as f32, self.thumb.h as f32);
-        let x = self.placed.map_or(0, |p| p.0) as f32;
+        let x = self.home.0 as f32;
         (x + a.mid().0 * k, self.y.unwrap_or_default() + a.mid().1 * k, a.w * k)
     }
     /// The light at the edge and the flying snip start together with the popup.
@@ -351,9 +366,14 @@ impl Popup {
         let (info, one) = win::monitor_info(self.monitor);
         let (m, k) = (info.rcMonitor, self.factor(c));
         let failed = |e| crate::log(&format!("could not show an animation: {e}"));
-        if x.edge_glow && c.position != Position::Cursor {
-            let (at, over) = self.placed.map_or((0, 0), |p| (p.0 + p.2 / 2, p.2));
-            let up = !matches!(c.position, Position::TopLeft | Position::TopRight | Position::TopCenter);
+        let side = (c.motion == Motion::Magnet).then(|| self.side(c, info.rcWork));
+        // The light only knows the bottom and the top.
+        if x.edge_glow && c.position != Position::Cursor && !matches!(side, Some(Side::Left | Side::Right)) {
+            let (at, over) = (self.home.0 + self.home.2 / 2, self.home.2);
+            let up = match side {
+                Some(s) => s == Side::Bottom,
+                None => !matches!(c.position, Position::TopLeft | Position::TopRight | Position::TopCenter),
+            };
             self.glow = Glow::new(self.theme.accent, (at, if up { m.bottom } else { m.top }), up, over, one, c.hide_from_capture).map_err(failed).ok();
         }
         if x.flight && self.state == State::Ask && !self.snip.edited {
@@ -430,6 +450,24 @@ impl Popup {
         ((Self::geo(&c).h + 10.0) * self.factor(&c)).round() as i32
     }
 
+    /// The edge a magnetic popup comes from.
+    fn side(&self, c: &Config, a: RECT) -> Side {
+        let (x, y, w, h) = self.home;
+        match c.magnet {
+            Edge::Right => Side::Right,
+            Edge::Bottom => Side::Bottom,
+            Edge::Left => Side::Left,
+            Edge::Top => Side::Top,
+            Edge::Near => [(a.right - x - w, Side::Right), (x - a.left, Side::Left), (a.bottom - y - h, Side::Bottom), (y - a.top, Side::Top)]
+                .into_iter()
+                .min_by_key(|s| s.0)
+                .map_or(Side::Right, |s| s.1),
+        }
+    }
+    /// It doesn't have its own shape yet.
+    fn pulled(&self, c: &Config) -> bool {
+        c.motion == Motion::Magnet && !self.magnet.there()
+    }
     /// Move to the current spot in the enter, stack or leave animation.
     fn place(&mut self, h: HWND, c: &Config) {
         let (info, _) = win::monitor_info(self.monitor);
@@ -482,6 +520,20 @@ impl Popup {
         let x = x + (self.dx * out).round() as i32;
         let left = 1.0 - (self.dx / w as f32).clamp(0.0, 1.0) * 0.6;
         let to = (x, (cur + slide).round() as i32, w, ht, (self.show * left * 255.0).round() as u8);
+        self.home = (to.0, to.1, to.2, to.3);
+        let mut to = to;
+        if self.pulled(c) {
+            let side = self.side(c, a);
+            let edge = match side {
+                Side::Left => a.left,
+                Side::Right => a.right,
+                Side::Top => a.top,
+                Side::Bottom => a.bottom,
+            };
+            let home = [to.0, to.1, to.0 + w, to.1 + ht].map(|v| v as f32);
+            let [l, t, r, b] = self.magnet.shape(home, side, edge as f32, 10.0 * k).map(|v| v.round() as i32);
+            (to.0, to.1, to.2, to.3) = (l, t, (r - l).max(1), (b - t).max(1));
+        }
         if sm.is_some() {
             let on = self.placed.replace(to) != Some(to);
             if on {
@@ -491,12 +543,12 @@ impl Popup {
             }
             // Nothing behind the glass until the glass is there.
             if self.surface.is_some() {
-                let rad = self.round(c);
                 // It shrinks and grows with the popup.
-                let size = self.scale();
+                let size = if self.pulled(c) { 1.0 } else { self.scale() };
+                let rad = self.drop(c) / k;
                 let less = |n: i32| (n as f32 * (1.0 - size) / 2.0).round() as i32;
                 let (dx, dy) = (less(to.2), less(to.3));
-                self.shadow.follow(h, &self.theme, (to.0 + dx, to.1 + dy, to.2 - 2 * dx, to.3 - 2 * dy), k, rad * size, to.4 as f32 / 255.0 * self.theme.k, c.hide_from_capture);
+                self.shadow.follow(h, &self.theme, (to.0 + dx, to.1 + dy, to.2 - 2 * dx, to.3 - 2 * dy), k, rad * size, to.4 as f32 / 255.0 * self.theme.k * if self.pulled(c) { self.magnet.grown() } else { 1.0 }, c.hide_from_capture);
             }
             return;
         }
@@ -510,6 +562,16 @@ impl Popup {
         }
     }
 
+    /// Its corners in pixels: a drop is as round as it can be.
+    fn drop(&self, c: &Config) -> f32 {
+        let (k, own) = (self.factor(c), self.round(c));
+        if !self.pulled(c) {
+            return own * k;
+        }
+        let most = self.placed.map_or(0.0, |p| p.2.min(p.3) as f32 / 2.0);
+        let g = self.magnet.grown();
+        (most + (own * k - most) * g * g).min(most)
+    }
     fn scale(&self) -> f32 {
         self.stage.size * (1.0 - 0.045 * self.stage.press.x)
     }
@@ -622,7 +684,7 @@ impl View for Popup {
         // Enter and leave.
         let sm = self.theme.sm;
         // The first picture takes a moment to prepare; that isn't part of the motion.
-        let dt = if sm.is_some() && self.surface.is_none() { 0.0 } else { dt };
+        let dt = if (sm.is_some() || c.motion == Motion::Magnet) && self.surface.is_none() { 0.0 } else { dt };
         let quick = c.motion == Motion::Off || sm.map_or(!win::animations_on(), |x| x.still);
         let pace = c.speed * sm.map_or(1.0, |x| x.speed);
         let to = if self.closing { 0.0 } else { 1.0 };
@@ -631,8 +693,11 @@ impl View for Popup {
                 return Next::Close;
             }
         } else {
-            self.show += (to - self.show) * if quick { 1.0 } else { 1.0 - (-dt * pace * if self.closing { 26.0 } else { 17.0 }).exp() };
-            if (to - self.show).abs() < 0.01 {
+            if c.motion == Motion::Magnet {
+                self.show = self.magnet.go(self.closing, true, if quick { 1000.0 } else { dt.min(0.05) * pace });
+            }
+            self.show += (to - self.show) * if c.motion == Motion::Magnet { 0.0 } else if quick { 1.0 } else { 1.0 - (-dt * pace * if self.closing { 26.0 } else { 17.0 }).exp() };
+            if (to - self.show).abs() < 0.01 && c.motion != Motion::Magnet {
                 self.show = to;
             }
         }
@@ -647,8 +712,15 @@ impl View for Popup {
         }
         self.place(h, &c);
         let g = &self.stage;
+        let pulled = self.pulled(&c);
+        if pulled {
+            // Nothing can be hit before it is there.
+            (self.input.x, self.input.y, self.input.pressed, self.input.released) = (-1000.0, -1000.0, false, false);
+        }
         let moving = self.morph.is_some()
+            || pulled
             || self.flight.is_some()
+            || self.landed.is_some()
             || self.held.is_some()
             || self.glow.is_some()
             || sm.is_some() && (g.off.x != 0.0 || g.lift.v != 0.0 || g.press.v != 0.0 || g.held);
@@ -663,7 +735,8 @@ impl View for Popup {
             }
         }
 
-        let (pw, ph) = win::client_px(h);
+        // What is drawn has its full size all the time.
+        let (pw, ph) = (self.home.2 as u32, self.home.3 as u32);
         let k = self.factor(&c);
         let first = self.surface.is_none();
         let ok = match &mut self.surface {
@@ -686,9 +759,25 @@ impl View for Popup {
         s.begin();
         let (whole, rad) = (r(0.0, 0.0, g.w, g.h), self.round(&c));
         smooth::glass(s, &t, h, whole, rad);
-        if sm.is_some() {
-            let gone = (self.dx / (g.w * k)).clamp(0.0, 1.0) * 0.6;
+        let grown = if pulled { self.magnet.grown() } else { 1.0 };
+        if pulled {
+            s.fill(whole, 0.0, t.accent.alpha(0.55 * (1.0 - grown).powi(2)));
+        }
+        let gone = (self.dx / (g.w * k)).clamp(0.0, 1.0) * 0.6;
+        if c.motion == Motion::Magnet && (pulled || sm.is_none()) {
+            let to = self.placed.map_or((1.0, 1.0), |p| (p.2 as f32, p.3 as f32));
+            // Windows can show the window's new size a frame before what is in it, so that is drawn a step ahead.
+            let was = std::mem::replace(&mut self.size, to);
+            let ahead = |now: f32, was: f32| if pulled && was > 1.0 { now + (now - was).abs() } else { now };
+            s.pull(to, (ahead(to.0, was.0), ahead(to.1, was.1)), self.drop(&c), self.show * (1.0 - gone));
+        } else if sm.is_some() {
             s.form(rad, self.scale(), self.show * (1.0 - gone));
+        }
+
+        // What is in it shows once there is room for it.
+        let filled = motion::ease((grown - 0.35) / 0.65);
+        if filled < 1.0 {
+            s.veil(whole, filled);
         }
 
         // Picture.
@@ -909,6 +998,9 @@ impl View for Popup {
             let high = t.between(2.0, 3.0);
             let at = r(bar.x, bar.y + (3.0 - high) * (1.0 - t.k), bar.w * part, high);
             s.fill(at, t.rad(0.0, 1.5), t.accent.alpha(0.8));
+        }
+        if filled < 1.0 {
+            s.unveil();
         }
         smooth::rim(s, &t, whole, rad);
         if sm.is_some() && t.k < 1.0 {

@@ -453,7 +453,7 @@ impl Pixels {
 
 /// How a surface gets onto its window.
 enum Show {
-    Plain(IDCompositionDevice, #[allow(dead_code)] IDCompositionTarget),
+    Plain(IDCompositionDevice, #[allow(dead_code)] IDCompositionTarget, IDCompositionVisual),
     Glass(crate::glass::Glass),
 }
 
@@ -521,7 +521,7 @@ impl Surface {
                 visual.SetContent(&swap)?;
                 target.SetRoot(&visual)?;
                 dcomp.Commit()?;
-                Show::Plain(dcomp, target)
+                Show::Plain(dcomp, target, visual)
             };
             let dc = gfx.d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -576,7 +576,7 @@ impl Surface {
         unsafe {
             self.dc.EndDraw(None, None)?;
             self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
-            if let Show::Plain(d, _) = &self.show { d.Commit() } else { Ok(()) }
+            if let Show::Plain(d, ..) = &self.show { d.Commit() } else { Ok(()) }
         }
     }
     pub fn is_glass(&self) -> bool {
@@ -587,6 +587,15 @@ impl Surface {
         if let Show::Glass(g) = &self.show {
             let _ = g.set(self.px, rad * self.scale, scale, opacity);
         }
+    }
+    /// Squeeze or stretch everything into `inner` pixels, for a window of `to` that isn't as large as what is drawn.
+    pub fn pull(&self, to: (f32, f32), inner: (f32, f32), rad: f32, opacity: f32) {
+        let _ = match &self.show {
+            Show::Glass(g) => g.pull(self.px, to, inner, rad, opacity),
+            Show::Plain(_, _, v) => unsafe {
+                v.SetTransform2(&Matrix3x2 { m11: inner.0 / self.px.0 as f32, m12: 0.0, m21: 0.0, m22: inner.1 / self.px.1 as f32, m31: 0.0, m32: 0.0 })
+            },
+        };
     }
     fn falling(&self, a: R, top: Rgba, bottom: Rgba) -> Result<ID2D1LinearGradientBrush> {
         unsafe {
