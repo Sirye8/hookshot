@@ -39,20 +39,25 @@ Nothing is uploaded until you press **Upload**, unless you tell Hookshot to do i
 - **Translation on the picture.** The translated text is drawn where the original was. Google, MyMemory or DeepL.
 - **Pastes as a picture and as a file.** Paste a snip into a chat or straight into a folder.
 - **Themes.** Eight of them, including OLED black, or it follows Windows. You can change the blur, transparency, accent colour and popup layout too.
-- **Small.** It's a single 1.3 MB program that waits in the tray. Hookshot itself has no account, ads or tracking.
+- **A glass look, if you like.** Turn on the smooth look for blurred glass, round shapes and springy motion. It follows [smooth](https://github.com/fursonek/smooth), a taskbar replacement, and can copy your settings from it.
+- **Small.** It's a single 1.5 MB program that waits in the tray. Hookshot itself has no account, ads or tracking.
 
 <p align="center">
   <img alt="The editor with numbered steps, a highlight and an arrow" src="docs/images/editor.png" width="49%">
   <img alt="The text preview showing the snip translated into Portuguese" src="docs/images/translated.png" width="49%">
 </p>
 
+<p align="center">
+  <img alt="The popup in the smooth look, dark and light" src="docs/images/popup-smooth.png" width="80%">
+</p>
+
 ## Install
 
-1. Download `Hookshot-1.1-setup.exe` from the [latest release](https://github.com/Sirye8/hookshot/releases/latest) and run it. It installs for your account only and needs no administrator rights.
+1. Download `Hookshot-1.2-setup.exe` from the [latest release](https://github.com/Sirye8/hookshot/releases/latest) and run it. It installs for your account only and needs no administrator rights.
 2. Windows may say it doesn't know the program, because it isn't signed. Choose **More info**, then **Run anyway**.
 3. Take a snip with **PrtSc** or **Win + Shift + S**. The popup shows up in the corner.
 
-**No installation wanted?** Download `Hookshot-1.1-portable.zip`, unpack it and start `Hookshot.exe`. Its settings stay in that folder.
+**No installation wanted?** Download `Hookshot-1.2-portable.zip`, unpack it and start `Hookshot.exe`. Its settings stay in that folder.
 
 **Updating?** Run the new setup file. Your settings and list of uploads stay.
 
@@ -71,7 +76,7 @@ Take a snip with **PrtSc**, **Win + Shift + S** or the Snipping Tool app, or pre
 | **Copy text** | Shows the text in the picture so you can select, copy or translate it. |
 | **Pin on top** | Keeps the snip floating above your other windows. |
 
-You can also drag the picture out of the popup into a folder or a chat.
+You can also drag the picture out of the popup into a folder or a chat. If you'd rather swipe the popup away by its picture, change **Dragging the picture** under **Popup**.
 
 Click the tray icon to see your uploads and change settings. There's a search box at the top if you can't find something. If you hide the tray icon, open Hookshot again to get back to the window.
 
@@ -89,8 +94,8 @@ Click the tray icon to see your uploads and change settings. There's a search bo
 <details>
 <summary>Third-party notices</summary>
 
-Hookshot is built with serde, serde_json, itoa, zmij, memchr and windows-rs, all used under the MIT License. See [NOTICE](NOTICE) and the [licenses](licenses) folder.
+Hookshot is built with serde, serde_json, itoa, zmij, memchr and windows-rs, all used under the MIT License. The smooth look is based on code from [smooth](https://github.com/fursonek/smooth), also under the MIT License. See [NOTICE](NOTICE) and the [licenses](licenses) folder.
 
-kappalol, Litterbox, Catbox, tmpfiles.org, ImgBB, Google Translate, MyMemory and DeepL are services run by others. They didn't make Hookshot and don't endorse it.
+kappalol, Litterbox, Catbox, tmpfiles.org, ImgBB, Google Translate, MyMemory and DeepL are services run by others. They didn't make Hookshot and don't endorse it, and neither did the people behind smooth.
 
 </details>

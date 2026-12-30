@@ -30,11 +30,13 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1
 
 This builds the program and puts four files in `dist`: the setup file, the portable zip and a `.sha256` checksum for each.
 
+The drawing and network libraries only load when they're first needed. `build.rs` sets that up, for the Microsoft linker only.
+
 The setup file is the program itself. When its name contains "setup", it copies itself into place instead of starting.
 
 | Command | What it does |
 | --- | --- |
-| `Hookshot-1.1-setup.exe --silent` | Installs or updates without asking |
+| `Hookshot-1.2-setup.exe --silent` | Installs or updates without asking |
 | `Hookshot.exe --uninstall` | Removes it and undoes its changes to Windows |
 | `Hookshot.exe --uninstall --silent` | The same without asking; your settings stay |
 | `Hookshot.exe --upload <file>` | Uploads a picture |

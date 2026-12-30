@@ -1,6 +1,7 @@
 # User guide
 
 - [The popup](#the-popup)
+- [Appearance](#appearance)
 - [Uploading](#uploading)
 - [Deleting uploads](#deleting-uploads)
 - [The editor](#the-editor)
@@ -17,11 +18,15 @@ Click the tray icon to open the settings. Every page has a **Reset this page** b
 
 ## The popup
 
-The popup shows up after each snip and waits 7 seconds for an answer. While your mouse is on it, the time stands still. To get rid of it sooner, click **×** or drag it off to the side, like a Windows notification. Dragging the picture itself drags the picture out instead.
+The popup shows up after each snip and waits 7 seconds for an answer. While your mouse is on it, the time stands still. To get rid of it sooner, click **×** or drag it off to the side, like a Windows notification. Dragging the picture itself drags the picture out, so you can drop it into a folder or a chat. Under **Popup**, **Dragging the picture** can make it swipe the popup away too, or do nothing.
 
 <img alt="The popup while a snip uploads" src="images/popup-uploading.png" width="392">
 
-Under **Popup** you can change its layout (Card, Compact or Large), position, size, buttons, timing, motion and sounds. With more than one screen, **Show on** decides where it appears:
+Under **Popup** you can change its layout (Card, Compact or Large), position, size, buttons, timing, motion and sounds. It has two distances from the edge of the screen: one from the side, and one from the top or bottom.
+
+<img alt="The popup settings with a slider for each distance" src="images/panel-popup.png" width="640">
+
+With more than one screen, **Show on** decides where it appears:
 
 | Choice | Where the popup shows |
 | --- | --- |
@@ -29,6 +34,31 @@ Under **Popup** you can change its layout (Card, Compact or Large), position, si
 | Primary display | Always on Windows' main screen |
 
 **Snipping Tool's own notification.** Windows shows one after each snip, so you'd see two. Hookshot can turn it off for you. It asks once when you first start it, and you can change it later under **Capture**.
+
+## Appearance
+
+Pick one of eight themes, or let Hookshot follow Windows. You can also change the accent colour, the blur behind windows and the corners.
+
+### The smooth look
+
+This one is off at first. It gives the popup, the menus and every window blurred glass, round shapes, soft shadows and springy motion, like [smooth](https://github.com/fursonek/smooth). You don't need smooth for it. Turn it off again and your usual theme is back.
+
+<img alt="The Appearance page in the smooth look" src="images/panel-smooth.png" width="640">
+
+If you do use smooth, **Match my smooth settings** takes the colours, glass, corners, font and motion from there. Hookshot reads smooth's settings file and never changes it. With that off, you set these yourself:
+
+| Option | Choices |
+| --- | --- |
+| Theme | Like Windows, dark or light |
+| Accent | From your wallpaper, from Windows or your own colour |
+| Background | **Live** blurs what's behind, **Wallpaper** only shows your wallpaper, **Solid** has no glass |
+| Tint, shadows, round corners | A slider for each |
+| Border | Normal, off or clearer |
+| Save power | Swaps live glass for the wallpaper and calms the motion. Always, never or when Windows saves power |
+| Typeface | Any font on your PC |
+| Animations | On, off or like Windows, springy or calm, at three speeds |
+
+Live glass needs **Transparency effects** turned on in Windows. Without them the background is solid.
 
 ## Uploading
 
@@ -129,6 +159,14 @@ A snip on your clipboard pastes as a picture in chats and as a file in folders. 
 
 **PrtSc** opens the snipping overlay, the same as **Win + Shift + S**. Fullscreen games and videos keep the key for themselves. You can turn this off under **Capture**, or exclude single programs under **App rules**.
 
+### PrtSc in Task Manager and other administrator programs
+
+Windows doesn't pass on keys you press in a program that runs as administrator. While one is in front, Hookshot leaves PrtSc to Windows, which opens the same overlay on most PCs.
+
+If PrtSc still does nothing there, install the **PrtSc helper** under **Capture**. It's a second, tiny copy of Hookshot in Program Files that starts with Windows and runs as administrator. It only listens for PrtSc while such a program is in front, and all it can do is tell Hookshot that you pressed it. Windows asks for your permission when you install or remove it. The same page shows whether it's running and can restart it.
+
+Your Windows account has to be an administrator for this. **Win + Shift + S** works everywhere without the helper.
+
 You can set your own shortcuts under **Shortcuts** for taking, uploading, editing, translating and pinning a snip, and more. None are set at first.
 
 ## Rules for single programs
@@ -149,6 +187,8 @@ Under **App rules**, choose what happens when you snip in a certain program: ask
 **I see two notifications after each snip.** Turn on **Capture → Use Hookshot instead**.
 
 **No popup shows up.** Check that **Show a popup for each snip** is on under **Popup**, and that Hookshot isn't paused in the tray menu. The popup also stays away while a fullscreen program is open, unless you change that.
+
+**PrtSc does nothing in some programs.** They probably run as administrator. See [PrtSc in Task Manager and other administrator programs](#prtsc-in-task-manager-and-other-administrator-programs).
 
 **An upload fails.** Press **Try again** or **Other service**. Free services are sometimes down for a while. To switch without being asked, set **If it still fails** to another service.
 
