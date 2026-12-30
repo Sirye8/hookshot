@@ -39,7 +39,7 @@ Nothing is uploaded until you press **Upload**, unless you tell Hookshot to do i
 - **Translation on the picture.** The translated text is drawn where the original was. Google, MyMemory or DeepL.
 - **Pastes as a picture and as a file.** Paste a snip into a chat or straight into a folder.
 - **Themes.** Eight of them, including OLED black, or it follows Windows. You can change the blur, transparency, accent colour and popup layout too.
-- **A glass look, if you like.** Turn on the smooth look for blurred glass, round shapes and springy motion. It follows [smooth](https://github.com/fursonek/smooth), a taskbar replacement, and can copy your settings from it.
+- **A glass look, if you want it.** The smooth look has blurred glass, round shapes and springy motion, in the style of the taskbar replacement [smooth](https://github.com/fursonek/smooth). If you use smooth, Hookshot can match your settings. It's off until you turn it on.
 - **Small.** It's a single 1.5 MB program that waits in the tray. Hookshot itself has no account, ads or tracking.
 
 <p align="center">
@@ -96,6 +96,6 @@ Click the tray icon to see your uploads and change settings. There's a search bo
 
 Hookshot is built with serde, serde_json, itoa, zmij, memchr and windows-rs, all used under the MIT License. The smooth look is based on code from [smooth](https://github.com/fursonek/smooth), also under the MIT License. See [NOTICE](NOTICE) and the [licenses](licenses) folder.
 
-kappalol, Litterbox, Catbox, tmpfiles.org, ImgBB, Google Translate, MyMemory and DeepL are services run by others. They didn't make Hookshot and don't endorse it, and neither did the people behind smooth.
+kappalol, Litterbox, Catbox, tmpfiles.org, ImgBB, Google Translate, MyMemory and DeepL are services run by others. They didn't make Hookshot and don't endorse it. The same goes for the people behind smooth.
 
 </details>

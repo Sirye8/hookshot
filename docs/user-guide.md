@@ -22,7 +22,7 @@ The popup shows up after each snip and waits 7 seconds for an answer. While your
 
 <img alt="The popup while a snip uploads" src="images/popup-uploading.png" width="392">
 
-Under **Popup** you can change its layout (Card, Compact or Large), position, size, buttons, timing, motion and sounds. It has two distances from the edge of the screen: one from the side, and one from the top or bottom.
+Under **Popup** you can change its layout (Card, Compact or Large), position, size, buttons, timing, motion and sounds. Two sliders set how far it stays from the edge of the screen: one for the side, one for the top or bottom.
 
 <img alt="The popup settings with a slider for each distance" src="images/panel-popup.png" width="640">
 
@@ -41,7 +41,7 @@ Pick one of eight themes, or let Hookshot follow Windows. You can also change th
 
 ### The smooth look
 
-This one is off at first. It gives the popup, the menus and every window blurred glass, round shapes, soft shadows and springy motion, like [smooth](https://github.com/fursonek/smooth). You don't need smooth for it. Turn it off again and your usual theme is back.
+The smooth look is off at first. With it on, the popup, the menus and every window get blurred glass, round shapes, soft shadows and springy motion, like [smooth](https://github.com/fursonek/smooth). You don't need smooth for it. When you turn it off, your usual theme is back.
 
 <img alt="The Appearance page in the smooth look" src="images/panel-smooth.png" width="640">
 
