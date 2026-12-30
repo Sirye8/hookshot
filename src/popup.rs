@@ -551,7 +551,14 @@ impl Popup {
                 let rad = self.drop(c) / k;
                 let less = |n: i32| (n as f32 * (1.0 - size) / 2.0).round() as i32;
                 let (dx, dy) = (less(to.2), less(to.3));
-                self.shadow.follow(h, &self.theme, (to.0 + dx, to.1 + dy, to.2 - 2 * dx, to.3 - 2 * dy), k, rad * size, to.4 as f32 / 255.0 * self.theme.k * if self.pulled(c) { self.magnet.grown() } else { 1.0 }, c.hide_from_capture);
+                let mut at = (to.0 + dx, to.1 + dy, to.2 - 2 * dx, to.3 - 2 * dy);
+                let mut dark = to.4 as f32 / 255.0 * self.theme.k;
+                if self.pulled(c) {
+                    // The glass has this size a frame later than the window. A shadow that is ahead looks like a second popup.
+                    (at.2, at.3) = (at.2.min(self.size.0 as i32), at.3.min(self.size.1 as i32));
+                    dark *= self.magnet.grown().powi(3);
+                }
+                self.shadow.follow(h, &self.theme, at, k, rad * size, dark, c.hide_from_capture);
             }
             return;
         }
@@ -766,7 +773,7 @@ impl View for Popup {
         smooth::glass(s, &t, h, whole, rad);
         let grown = if pulled { self.magnet.grown() } else { 1.0 };
         if pulled {
-            s.fill(whole, 0.0, t.accent.alpha(0.55 * (1.0 - grown).powi(2)));
+            s.fill(whole, 0.0, t.accent.alpha(0.3 * (1.0 - grown).powi(3)));
         }
         let gone = (self.dx / (g.w * k)).clamp(0.0, 1.0) * 0.6;
         if c.motion == Motion::Magnet && (pulled || sm.is_none()) {
@@ -780,7 +787,7 @@ impl View for Popup {
         }
 
         // What is in it shows once there is room for it.
-        let filled = motion::ease((grown - 0.35) / 0.65);
+        let filled = motion::ease((grown - 0.05) / 0.5);
         if filled < 1.0 {
             s.veil(whole, filled);
         }
