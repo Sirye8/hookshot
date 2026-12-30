@@ -51,6 +51,32 @@ pub fn log(msg: &str) {
     }
 }
 
+/// Some libraries only load on first use, see build.rs. Take them from System32 and nowhere else: a file
+/// with the same name next to a downloaded setup must never be loaded.
+#[cfg(target_env = "msvc")]
+mod on_demand {
+    use windows::{Win32::System::LibraryLoader::*, core::PCSTR};
+    /// The start of `DelayLoadInfo` in delayimp.h.
+    #[repr(C)]
+    struct Info {
+        size: u32,
+        about: *const u8,
+        slot: *const u8,
+        dll: PCSTR,
+    }
+    unsafe extern "system" fn hook(what: u32, info: *const Info) -> *const core::ffi::c_void {
+        const BEFORE_LOAD: u32 = 1;
+        if what != BEFORE_LOAD {
+            return std::ptr::null();
+        }
+        unsafe { LoadLibraryExA((*info).dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.map_or(std::ptr::null(), |h| h.0 as _)
+    }
+    #[unsafe(no_mangle)]
+    #[used]
+    #[allow(non_upper_case_globals)]
+    static __pfnDliNotifyHook2: unsafe extern "system" fn(u32, *const Info) -> *const core::ffi::c_void = hook;
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // First, because it may run as administrator and must not go near the user's files.
