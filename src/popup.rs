@@ -49,6 +49,8 @@ pub struct Popup {
     /// Pixels already used by popups closer to the edge.
     pub stacked: i32,
     left: f32,
+    /// Its time has been running since the last frame, however long ago that was.
+    counting: bool,
     /// Seconds before it shows up at all.
     wait: f32,
     last: Instant,
@@ -142,6 +144,7 @@ impl Popup {
             anchor,
             stacked: 0,
             left: c.seconds,
+            counting: false,
             wait: if state == State::Ask { c.delay } else { 0.0 },
             last: Instant::now(),
             show: 0.0,
@@ -207,7 +210,7 @@ impl Popup {
         self.state = s;
         (self.was, self.since) = (Some(self.said.clone()), Instant::now());
         self.mem.start(hash("verse"), 0.0);
-        (self.closing, self.wait) = (false, 0.0);
+        (self.closing, self.wait, self.counting) = (false, 0.0, false);
         self.mem.start(hash("state"), 0.0);
         win::redraw(h);
     }
@@ -659,7 +662,8 @@ impl View for Popup {
 
     fn frame(&mut self, h: HWND) -> Next {
         let c = config::get();
-        let dt = self.last.elapsed().as_secs_f32().min(0.1);
+        let since = self.last.elapsed().as_secs_f32();
+        let dt = since.min(0.1);
         (self.last, self.step) = (Instant::now(), dt);
         if self.wait > 0.0 && !self.closing {
             self.wait -= dt;
@@ -728,8 +732,9 @@ impl View for Popup {
 
         // Time left. Uploading waits for the network instead.
         let waiting = matches!(self.state, State::Uploading { .. }) || self.held.is_some();
-        if !waiting && !(c.hover_pause && self.input.inside) {
-            self.left -= dt;
+        let counts = !waiting && !(c.hover_pause && self.input.inside);
+        if std::mem::replace(&mut self.counting, counts) && counts {
+            self.left -= since;
             if self.left <= 0.0 && !self.closing {
                 self.closing = true;
             }
@@ -1035,10 +1040,11 @@ impl View for Popup {
         } else if waiting || (c.hover_pause && self.input.inside) {
             wake.map_or(Next::Idle, Next::After)
         } else if c.countdown && self.state == State::Ask {
-            Next::After(33)
+            // Only as often as the line gets a pixel shorter.
+            Next::After((c.seconds * 1000.0 / (bar.w * k)).max(33.0) as u32)
         } else {
-            // Nothing moves until it's time to leave, so only look at the clock now and then.
-            Next::After((self.left * 1000.0).clamp(15.0, 90.0).min(wake.unwrap_or(90) as f32) as u32)
+            // Nothing moves until it's time to leave.
+            Next::After((self.left * 1000.0).max(15.0).min(wake.unwrap_or(u32::MAX) as f32) as u32)
         }
     }
 }
