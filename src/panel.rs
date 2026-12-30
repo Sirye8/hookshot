@@ -489,8 +489,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Uploads => &[],
         Page::Capture => &["snips", "winprtsc", "edits", "paste_file", "min_size", "prtsc", "prtsc_skip_fullscreen", "mute_native"],
         Page::Popup => &[
-            "popup", "layout", "position", "margin", "monitor",  "scale", "delay", "seconds", "done_seconds", "fail_seconds",
-            "hover_pause", "countdown", "show_info", "click", "drag_out", "btn_edit", "btn_text", "btn_translate", "btn_pin", "btn_folder",
+            "popup", "layout", "position", "margin_x", "margin_y", "monitor", "scale", "delay", "seconds", "done_seconds", "fail_seconds",
+            "hover_pause", "countdown", "show_info", "click", "drag", "btn_edit", "btn_text", "btn_translate", "btn_pin", "btn_folder",
             "btn_delete", "done_open", "done_image", "done_time", "done_delete", "motion", "speed", "sound", "sound_snip", "sound_done",
             "volume", "max_stack", "hide_fullscreen", "hide_from_capture",
         ],
@@ -578,10 +578,12 @@ fn popup(f: &mut Form, c: &mut Config) {
     f.choice("Style", "", &mut c.layout);
     f.choice("Position", "", &mut c.position);
     if c.position != Position::Cursor {
-        let v = format!("{:.0} px", c.margin);
-        f.slider("Distance from the edge", "", &mut c.margin, 0.0, 120.0, 4.0, v);
-    }
-    if c.position != Position::Cursor {
+        if !matches!(c.position, Position::BottomCenter | Position::TopCenter) {
+            let v = format!("{:.0} px", c.margin_x);
+            f.slider("Distance from the side", "", &mut c.margin_x, 0.0, 600.0, 4.0, v);
+        }
+        let v = format!("{:.0} px", c.margin_y);
+        f.slider("Distance from the top or bottom", "", &mut c.margin_y, 0.0, 600.0, 4.0, v);
         f.explain("Which screen the popup appears on when you have more than one.").choice("Show on", "", &mut c.monitor);
     }
     let v = percent(c.scale);
@@ -603,7 +605,7 @@ fn popup(f: &mut Form, c: &mut Config) {
     f.toggle("Show the time left", "A thin line along the bottom.", &mut c.countdown);
     f.group("Picture");
     f.choice("Clicking the picture", "", &mut c.click);
-    f.toggle("Drag the picture out", "Drop it into a folder, a chat or another program.", &mut c.drag_out);
+    f.choice("Dragging the picture", "Drag it out into a folder, a chat or another program, or swipe the popup away with it.", &mut c.drag);
     f.group("Buttons");
     f.toggle("Edit", "", &mut c.btn_edit);
     f.toggle("Copy text", "Reads the text in the picture, on this PC.", &mut c.btn_text);

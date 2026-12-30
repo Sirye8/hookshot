@@ -37,6 +37,7 @@ choice!(Action { Ask = "Ask me", Upload = "Upload right away", Ignore = "Do noth
 choice!(LinkFormat { Plain = "Plain link", Markdown = "Markdown image", Html = "HTML image", BbCode = "BBCode image" });
 choice!(AfterUpload { Link = "Link only", Both = "Link and image", Nothing = "Nothing" });
 choice!(Click { View = "Open it", Edit = "Edit", Text = "Show its text", Pin = "Pin on top", Nothing = "Nothing" });
+choice!(DragPicture { Out = "Drag it out", Swipe = "Swipe the popup away", Nothing = "Nothing" });
 choice!(Expire { Never = "Never", M10 = "After 10 minutes", H1 = "After 1 hour", Day = "After 1 day", Week = "After 7 days",
     Month = "After 30 days", Custom = "Custom" });
 choice!(Unit { Minutes = "minutes", Hours = "hours", Days = "days" });
@@ -227,7 +228,8 @@ pub struct Config {
     pub layout: Layout,
     pub position: Position,
     pub monitor: MonitorPick,
-    pub margin: f32,
+    pub margin_x: f32,
+    pub margin_y: f32,
     pub scale: f32,
     pub seconds: f32,
     pub done_seconds: f32,
@@ -245,7 +247,7 @@ pub struct Config {
     pub speed: f32,
     pub fail_seconds: f32,
     pub click: Click,
-    pub drag_out: bool,
+    pub drag: DragPicture,
     pub show_info: bool,
     pub btn_edit: bool,
     pub btn_text: bool,
@@ -379,11 +381,11 @@ impl Default for Config {
         Config {
             min_size: 0.0, snips: true, winprtsc: true, edits: true, paste_file: true, popup: true, uploads: true, default_action: Action::Ask, rules: vec![],
             prtsc: true, prtsc_skip_fullscreen: true, prtsc_exclude: vec![],
-            layout: Layout::Card, position: Position::BottomRight, monitor: MonitorPick::Snip, margin: 16.0,
+            layout: Layout::Card, position: Position::BottomRight, monitor: MonitorPick::Snip, margin_x: 16.0, margin_y: 16.0,
             scale: 1.0, seconds: 7.0, done_seconds: 4.0, hover_pause: true, countdown: true, max_stack: 3,
             hide_fullscreen: true, hide_from_capture: true, motion: Motion::Slide, sound: false,
             sound_snip: true, sound_done: true, volume: 0.5, delay: 0.0, speed: 1.0, fail_seconds: 8.0, click: Click::View,
-            drag_out: true, show_info: true, btn_translate: false, done_open: true, done_image: true, done_time: true, done_delete: true,
+            drag: DragPicture::Out, show_info: true, btn_translate: false, done_open: true, done_image: true, done_time: true, done_delete: true,
             btn_edit: true, btn_text: true, btn_pin: true, btn_folder: false, btn_delete: false,
             editor: Editor::Hookshot, ed_auto: true, ed_offer: true, ed_tool: StartTool::Last, ed_last: StartTool::Pen,
             ed_remember: true, ed_color: 0xE5484D, ed_custom: 0x8E4EC6, ed_size: 4.0, ed_smooth: true, ed_marker: 0.4,
@@ -417,7 +419,8 @@ impl Config {
     /// Pull hand-edited or imported values back into the range the UI allows.
     pub fn sanitize(mut self) -> Self {
         let fix = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
-        self.margin = fix(self.margin, 0.0, 120.0, 16.0);
+        self.margin_x = fix(self.margin_x, 0.0, 600.0, 16.0);
+        self.margin_y = fix(self.margin_y, 0.0, 600.0, 16.0);
         self.scale = fix(self.scale, 0.8, 1.5, 1.0);
         self.seconds = fix(self.seconds, 2.0, 30.0, 7.0);
         self.done_seconds = fix(self.done_seconds, 2.0, 15.0, 4.0);
@@ -499,7 +502,16 @@ pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> 
 }
 
 pub fn parse(text: &str) -> Result<Config, String> {
-    let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    // 1.1 and older had one distance for both edges, and only a switch for dragging the picture.
+    if let Some(m) = all.remove("margin") {
+        for k in ["margin_x", "margin_y"] {
+            all.entry(k).or_insert_with(|| m.clone());
+        }
+    }
+    if let Some(out) = all.remove("drag_out") {
+        all.entry("drag").or_insert_with(|| if out == false { "Nothing" } else { "Out" }.into());
+    }
     if let Ok(c) = serde_json::from_value::<Config>(all.clone().into()) {
         return Ok(c.sanitize());
     }
@@ -551,6 +563,13 @@ mod tests {
         assert!(parse("{ not json").is_err());
         let c = parse(r#"{"accent": "red", "theme": "Oled"}"#).unwrap();
         assert_eq!((c.accent, c.theme), (Config::default().accent, ThemeId::Oled));
+    }
+    #[test]
+    fn settings_from_older_versions_carry_over() {
+        let c = parse(r#"{"margin": 40.0, "drag_out": false}"#).unwrap();
+        assert_eq!((c.margin_x, c.margin_y, c.drag), (40.0, 40.0, DragPicture::Nothing));
+        let c = parse(r#"{"margin": 40.0, "margin_y": 8.0, "drag_out": true}"#).unwrap();
+        assert_eq!((c.margin_x, c.margin_y, c.drag), (40.0, 8.0, DragPicture::Out));
     }
     #[test]
     fn secrets_are_encrypted_on_disk_and_read_back() {

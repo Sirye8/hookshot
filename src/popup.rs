@@ -1,7 +1,7 @@
 //! The popup shown after a snip: ask, upload, then hand over the link.
 use crate::{
     app::{Act, Ev, Snip, post},
-    config::{self, AfterUpload, Choice, Click, Config, Layout, MonitorPick, Motion, Position, Service},
+    config::{self, AfterUpload, Choice, Click, Config, DragPicture, Layout, MonitorPick, Motion, Position, Service},
     gfx::*,
     history,
     theme::Theme,
@@ -240,22 +240,23 @@ impl Popup {
         let main = info.dwFlags & MONITORINFOF_PRIMARY != 0;
         let toast = main && self.snip.captured && !self.snip.edited && !c.mute_native && crate::sys::snipping_tool_notifies();
         let clear = if toast { (354.0 * k / c.scale).round() as i32 } else { 0 };
-        let (w, ht, m) = ((g.w * k).round() as i32, (g.h * k).round() as i32, (c.margin * k).round() as i32);
+        let px = |v: f32| (v * k).round() as i32;
+        let (w, ht, mx, my) = (px(g.w), px(g.h), px(c.margin_x), px(c.margin_y));
         let a = info.rcWork;
         use Position::*;
         let out = if matches!(c.position, BottomLeft | TopLeft) { -1.0 } else { 1.0 };
         let x = match c.position {
-            BottomRight | TopRight => a.right - w - m,
-            BottomLeft | TopLeft => a.left + m,
+            BottomRight | TopRight => (a.right - w - mx).max(a.left),
+            BottomLeft | TopLeft => (a.left + mx).min(a.right - w),
             BottomCenter | TopCenter => (a.left + a.right - w) / 2,
             Cursor => (self.anchor.x + 16).min(a.right - w - 8).max(a.left + 8),
         };
         let down = matches!(c.position, TopLeft | TopRight | TopCenter);
         let y = match c.position {
             Cursor => (self.anchor.y + 16 + self.stacked).min(a.bottom - ht - 8).max(a.top + 8),
-            _ if down => a.top + m + self.stacked,
-            BottomRight => a.bottom - ht - m.max(clear) - self.stacked,
-            _ => a.bottom - ht - m - self.stacked,
+            _ if down => (a.top + my + self.stacked).min(a.bottom - ht),
+            BottomRight => (a.bottom - ht - my.max(clear) - self.stacked).max(a.top),
+            _ => (a.bottom - ht - my - self.stacked).max(a.top),
         } as f32;
         // Make room smoothly when a neighbour comes or goes.
         let cur = self.y.unwrap_or(y);
@@ -281,8 +282,9 @@ impl Popup {
         let out = if matches!(c.position, Position::BottomLeft | Position::TopLeft) { -1.0 } else { 1.0 };
         let k = self.factor(c);
         let width = Self::geo(c).w * k;
-        // The picture has its own drag: it drags the picture out.
-        if self.input.pressed && !self.closing && !Self::geo(c).thumb.has(self.input.x, self.input.y) {
+        // The picture can have a drag of its own.
+        let free = c.drag == DragPicture::Swipe || !Self::geo(c).thumb.has(self.input.x, self.input.y);
+        if self.input.pressed && !self.closing && free {
             self.swipe_from = Some(win::cursor());
         }
         if let Some(p0) = self.swipe_from {
@@ -418,7 +420,7 @@ impl View for Popup {
         if let Some((x, y)) = self.press {
             if (self.input.x - x).abs() + (self.input.y - y).abs() > 6.0 {
                 self.press = None;
-                if c.drag_out {
+                if c.drag == DragPicture::Out {
                     acts.push(Act::Drag);
                 }
             } else if self.input.released {
