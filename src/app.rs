@@ -286,7 +286,12 @@ pub fn forward(args: &[String]) -> bool {
 extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     let exe = sys::exe_of_window(unsafe { GetForegroundWindow() });
     if !clip::is_snipping_tool(&exe) {
-        APP.with_borrow_mut(|a| a.before = exe);
+        // Windows may call this while something else of ours waits, so never insist.
+        APP.with(|a| {
+            if let Ok(mut a) = a.try_borrow_mut() {
+                a.before = exe;
+            }
+        });
     }
     // A program often becomes fullscreen just after it comes to the front.
     unsafe { SetTimer(Some(main_hwnd()), T_FRONT, 250, None) };

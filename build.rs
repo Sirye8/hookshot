@@ -8,6 +8,8 @@ fn main() {
         for dll in ["winhttp", "dwrite", "d3d11", "d2d1", "dxgi", "dcomp", "coremessaging", "winmm", "crypt32"] {
             println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}.dll");
         }
+        // The test program leaves some of them out.
+        println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
 }

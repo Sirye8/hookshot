@@ -268,7 +268,11 @@ impl<'u, 'a> Form<'u, 'a> {
         let (labels, mut n) = (T::labels(), v.index());
         let wide = self.ui.segments_width(&labels);
         let (a, key) = (self.row(title, about, wide.unwrap_or(210.0)), self.key(title));
-        if if wide.is_some() { self.ui.segments(&key, &labels, &mut n, a) } else { self.ui.dropdown(&key, &labels, &mut n, a) } {
+        let new = match wide {
+            Some(_) => self.ui.segments(&key, &labels, &mut n, a),
+            None => self.ui.dropdown(&key, &labels, &mut n, a),
+        };
+        if new {
             *v = T::ITEMS[n].0;
         }
         self.seen(&key, a);

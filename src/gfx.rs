@@ -658,7 +658,7 @@ impl Surface {
         unsafe { self.dc.DrawRoundedRectangle(&rr, self.paint(c), w, None) }
     }
     pub fn circle(&self, x: f32, y: f32, rad: f32, c: Rgba) {
-        let e = D2D1_ELLIPSE { point: Vector2 { x: x, y: y }, radiusX: rad, radiusY: rad };
+        let e = D2D1_ELLIPSE { point: Vector2 { x, y }, radiusX: rad, radiusY: rad };
         unsafe { self.dc.FillEllipse(&e, self.paint(c)) }
     }
     pub fn text(&self, t: &str, a: R, s: Ts, c: Rgba) {

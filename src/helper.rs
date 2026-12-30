@@ -135,14 +135,18 @@ fn alive() -> bool {
         }
     }
 }
-fn wait(alive_or_not: bool) -> bool {
+/// Try again for up to three seconds: a program's file stays locked a little longer than it runs.
+fn patient(done: impl Fn() -> bool) -> bool {
     (0..30).any(|_| {
-        let ok = alive() == alive_or_not;
+        let ok = done();
         if !ok {
             std::thread::sleep(Duration::from_millis(100));
         }
         ok
     })
+}
+fn wait(for_it: bool) -> bool {
+    patient(|| alive() == for_it)
 }
 fn stop() -> bool {
     schtasks(&["/End", "/TN", TASK]);
@@ -153,7 +157,10 @@ fn install() -> Option<()> {
     let (dir, exe) = (folder()?, program()?);
     stop();
     std::fs::create_dir_all(&dir).ok()?;
-    std::fs::copy(std::env::current_exe().ok()?, &exe).ok()?;
+    let me = std::env::current_exe().ok()?;
+    if !patient(|| std::fs::copy(&me, &exe).is_ok()) {
+        return None;
+    }
     let user = sys::user_sid()?;
     let xml = task_xml(&user, &exe.to_string_lossy());
     let file = dir.join("task.xml");
@@ -181,7 +188,7 @@ fn remove() -> bool {
     stop();
     schtasks(&["/Delete", "/TN", TASK, "/F"]);
     if let (Some(dir), Some(exe)) = (folder(), program()) {
-        let _ = std::fs::remove_file(exe);
+        patient(|| std::fs::remove_file(&exe).is_ok() || !exe.exists());
         let _ = std::fs::remove_file(dir.join("task.xml"));
         let _ = std::fs::remove_dir(dir);
     }
