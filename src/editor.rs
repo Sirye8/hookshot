@@ -878,10 +878,10 @@ impl Editor {
         let a = r((view.mid().0 - wide / 2.0).round(), view.bottom() - PILL + 4.0, wide, 44.0);
         for n in 1..=5 {
             let d = n as f32 * 1.6;
-            s.fill(r(a.x - d, a.y - d + 3.0, a.w + 2.0 * d, a.h + 2.0 * d), 9.0 + d, Rgba(0.0, 0.0, 0.0, 0.035));
+            s.fill(r(a.x - d, a.y - d + 3.0, a.w + 2.0 * d, a.h + 2.0 * d), t.rad(9.0, 18.0) + d, Rgba(0.0, 0.0, 0.0, 0.035));
         }
-        s.fill(a, 9.0, t.bg);
-        s.stroke(a, 9.0, t.edge, 1.0);
+        s.fill(a, t.rad(9.0, 18.0), t.sm.map_or(t.bg, |x| x.solid));
+        s.stroke(a, t.rad(9.0, 18.0), t.edge, 1.0);
         let (mut x, y) = (a.x + 8.0, a.y + 6.0);
         if kind == Crop {
             let c = self.crop.unwrap_or_default();
@@ -1077,7 +1077,7 @@ impl View for Editor {
         let t = self.theme;
 
         s.begin();
-        s.fill(r(0.0, 0.0, w, ht), 0.0, t.backdrop(t.bg));
+        t.cover(&s, r(0.0, 0.0, w, ht));
         s.clip(view);
         let full = at.rect(self.doc.area());
         s.fill(grown(full, 1.0), 0.0, t.text.alpha(0.16));

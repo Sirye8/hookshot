@@ -25,6 +25,8 @@ pub struct Theme {
     pub good: Rgba,
     pub material: Material,
     pub opacity: f32,
+    /// Set when the smooth look is on.
+    pub sm: Option<crate::smooth::Smooth>,
 }
 
 fn reg_dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {
@@ -39,7 +41,7 @@ const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Th
 pub fn windows_is_light() -> bool {
     reg_dword(PERSONALIZE, w!("AppsUseLightTheme")).unwrap_or(1) != 0
 }
-fn windows_transparency() -> bool {
+pub fn windows_transparency() -> bool {
     reg_dword(PERSONALIZE, w!("EnableTransparency")).unwrap_or(1) != 0
 }
 pub fn windows_accent() -> Rgba {
@@ -55,6 +57,10 @@ pub const ACCENTS: &[(u32, &str)] = &[
 
 impl Theme {
     pub fn resolve(c: &Config, snip: Option<Rgba>) -> Theme {
+        if c.smooth {
+            return crate::smooth::theme(c);
+        }
+        crate::gfx::use_font("");
         let id = match c.theme {
             ThemeId::System if windows_is_light() => ThemeId::Light,
             ThemeId::System => ThemeId::Dark,
@@ -101,10 +107,34 @@ impl Theme {
             good: Rgba::hex(if dark { 0x7CCB92 } else { 0x23763B }),
             material: if oled || !windows_transparency() { Material::Solid } else { c.material },
             opacity: c.opacity,
+            sm: None,
+        }
+    }
+    /// The radius of a corner: the usual one, or the one the smooth look uses there.
+    pub fn rad(&self, usual: f32, smooth: f32) -> f32 {
+        self.sm.map_or(usual, |x| smooth * x.round)
+    }
+    /// What a button or a closed list lies on, and the line around it.
+    pub fn button(&self) -> (Rgba, Rgba) {
+        self.sm.map_or((self.raised, self.edge), |x| (x.track, x.track.alpha(0.0)))
+    }
+    /// The background of a whole window.
+    pub fn cover(&self, s: &crate::gfx::Surface, a: crate::gfx::R) {
+        match &self.sm {
+            Some(x) if self.material != Material::Solid => s.pour(a, 0.0, x.tint.0, x.tint.1),
+            Some(x) => {
+                s.fill(a, 0.0, x.solid);
+                s.pour(a, 0.0, x.tint.0, x.tint.1);
+            }
+            None => s.fill(a, 0.0, self.backdrop(self.bg)),
         }
     }
     /// Window background: see-through enough for the blur, or fully solid.
     pub fn backdrop(&self, base: Rgba) -> Rgba {
+        if self.sm.is_some() {
+            // The glass is there already; bars on it only get a hint of their own.
+            return self.text.alpha(0.025);
+        }
         if self.material == Material::Solid { base } else { base.alpha(self.opacity) }
     }
 }

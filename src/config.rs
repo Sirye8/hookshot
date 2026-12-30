@@ -28,6 +28,15 @@ choice!(ThemeId { System = "Follow Windows", Light = "Light", Dark = "Dark", Ole
 choice!(AccentMode { Windows = "Windows", Theme = "Theme", Snip = "Match the snip", Custom = "Custom" });
 choice!(Material { Acrylic = "Acrylic blur", Mica = "Mica", Solid = "Solid" });
 choice!(Corners { Round = "Round", Small = "Slight", Square = "Square" });
+// The smooth look. Its own options, so turning it off leaves everything else as it was.
+choice!(SmTheme { Windows = "Like Windows", Dark = "Dark", Light = "Light" });
+choice!(SmGlass { Live = "Live", Wallpaper = "Wallpaper", Solid = "Solid" });
+choice!(SmBorder { Normal = "Normal", Off = "Off", Clear = "Clearer" });
+choice!(SmSaving { Windows = "Like Windows", Always = "Always", Never = "Never" });
+choice!(SmAccent { Wallpaper = "Automatic", Windows = "Windows", Custom = "Custom" });
+choice!(SmAnim { Windows = "Like Windows", On = "On", Off = "Off" });
+choice!(SmStyle { Springy = "Springy", Calm = "Calm" });
+choice!(SmSpeed { Normal = "Normal", Relaxed = "Relaxed", Snappy = "Snappy" });
 choice!(Layout { Card = "Card", Compact = "Compact", Large = "Large" });
 choice!(Position { BottomRight = "Bottom right", BottomCenter = "Bottom centre", BottomLeft = "Bottom left",
     TopRight = "Top right", TopCenter = "Top centre", TopLeft = "Top left", Cursor = "Next to the cursor" });
@@ -309,6 +318,21 @@ pub struct Config {
     pub cover: Cover,
     pub cover_size: f32,
     // look
+    pub smooth: bool,
+    pub sm_follow: bool,
+    pub sm_theme: SmTheme,
+    pub sm_glass: SmGlass,
+    pub sm_tint: f32,
+    pub sm_shadows: f32,
+    pub sm_corners: f32,
+    pub sm_border: SmBorder,
+    pub sm_saving: SmSaving,
+    pub sm_accent: SmAccent,
+    pub sm_color: u32,
+    pub sm_font: String,
+    pub sm_anim: SmAnim,
+    pub sm_style: SmStyle,
+    pub sm_speed: SmSpeed,
     pub theme: ThemeId,
     pub accent_mode: AccentMode,
     pub accent: u32,
@@ -397,6 +421,9 @@ impl Default for Config {
             text_action: TextAction::Preview, text_breaks: Breaks::Keep, text_marks: true, text_all: false, text_on_select: false,
             text_close: false, ocr_lang: String::new(), translator: Translator::Google, translate_to: Lang::En,
             translate_auto: false, deepl_key: Secret::default(), cover: Cover::Match, cover_size: 1.0,
+            smooth: false, sm_follow: true, sm_theme: SmTheme::Windows, sm_glass: SmGlass::Live, sm_tint: 0.62, sm_shadows: 1.0,
+            sm_corners: 1.0, sm_border: SmBorder::Normal, sm_saving: SmSaving::Windows, sm_accent: SmAccent::Wallpaper,
+            sm_color: 0x7AA2F7, sm_font: String::new(), sm_anim: SmAnim::Windows, sm_style: SmStyle::Springy, sm_speed: SmSpeed::Normal,
             theme: ThemeId::System, accent_mode: AccentMode::Windows, accent: 0x3B82C4,
             material: Material::Acrylic, opacity: 0.72, corners: Corners::Round,
             service: Service::Kappalol, fallback: Fallback::Off, domain: DOMAINS[0].into(),
@@ -421,7 +448,11 @@ impl Config {
         let fix = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
         self.margin_x = fix(self.margin_x, 0.0, 600.0, 16.0);
         self.margin_y = fix(self.margin_y, 0.0, 600.0, 16.0);
-        self.scale = fix(self.scale, 0.8, 1.5, 1.0);
+        self.scale = fix(self.scale, 0.7, 1.5, 1.0);
+        self.sm_tint = fix(self.sm_tint, 0.3, 0.95, 0.62);
+        self.sm_shadows = fix(self.sm_shadows, 0.0, 1.0, 1.0);
+        self.sm_corners = fix(self.sm_corners, 0.0, 1.0, 1.0);
+        self.sm_color &= 0xFFFFFF;
         self.seconds = fix(self.seconds, 2.0, 30.0, 7.0);
         self.done_seconds = fix(self.done_seconds, 2.0, 15.0, 4.0);
         self.opacity = fix(self.opacity, 0.2, 1.0, 0.72);

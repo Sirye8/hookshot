@@ -37,6 +37,13 @@ licenses, Hookshot uses it under the MIT License.
   Copyright (c) Microsoft Corporation
   <https://github.com/microsoft/windows-rs>, see licenses/LICENSE-windows-rs
 
+- smooth, its `shapes` and `compose` crates (MIT License)
+  Copyright (c) 2026 Smooth contributors
+  <https://github.com/fursonek/smooth>, see licenses/LICENSE-smooth
+  The colours, glass and shadow of the optional smooth look are based on
+  these. Rewritten for Hookshot in src/smooth.rs and src/glass.rs, December
+  2026. smooth is a separate project and hasn't endorsed Hookshot.
+
 An installed copy has all of these texts in THIRD-PARTY.txt.
 
 ---

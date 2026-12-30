@@ -144,10 +144,50 @@ pub struct Gfx {
     wic: IWICImagingFactory,
     fonts: RefCell<HashMap<(u32, i32, bool), IDWriteTextFormat>>,
     ui_font: PCWSTR,
+    /// A typeface the user picked instead.
+    own_font: RefCell<HSTRING>,
     icon_font: PCWSTR,
 }
 
 thread_local!(static GFX: RefCell<Weak<Gfx>> = const { RefCell::new(Weak::new()) });
+
+thread_local!(static FONT: RefCell<HSTRING> = const { RefCell::new(HSTRING::new()) });
+/// Use this typeface from now on. Empty for the one Windows uses.
+pub fn use_font(name: &str) {
+    FONT.with_borrow_mut(|f| {
+        if *f != name {
+            *f = name.into();
+            if let Some(g) = GFX.with(|g| g.borrow().upgrade()) {
+                *g.own_font.borrow_mut() = f.clone();
+                g.fonts.borrow_mut().clear();
+            }
+        }
+    });
+}
+/// Every typeface on this PC, by name.
+pub fn fonts() -> Vec<String> {
+    let go = || -> Result<Vec<String>> {
+        unsafe {
+            let (g, mut coll) = (Gfx::get()?, None);
+            g.dwrite.GetSystemFontCollection(&mut coll, false)?;
+            let coll = coll.ok_or(E_FAIL)?;
+            let mut all: Vec<String> = (0..coll.GetFontFamilyCount())
+                .filter_map(|n| {
+                    let names = coll.GetFontFamily(n).ok()?.GetFamilyNames().ok()?;
+                    let (mut at, mut ok) = (0, BOOL(0));
+                    let _ = names.FindLocaleName(w!("en-us"), &mut at, &mut ok);
+                    let mut b = vec![0u16; names.GetStringLength(at).ok()? as usize + 1];
+                    names.GetString(at, &mut b).ok()?;
+                    b.pop();
+                    Some(String::from_utf16_lossy(&b))
+                })
+                .collect();
+            all.sort_by_key(|n| n.to_lowercase());
+            Ok(all)
+        }
+    };
+    go().unwrap_or_default()
+}
 
 pub fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
@@ -186,6 +226,7 @@ impl Gfx {
             let g = Rc::new(Gfx {
                 ui_font: pick(w!("Segoe UI Variable Text"), w!("Segoe UI")),
                 icon_font: pick(w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets")),
+                own_font: FONT.with_borrow(|f| RefCell::new(f.clone())),
                 dxgi,
                 d2d,
                 dwrite,
@@ -201,9 +242,10 @@ impl Gfx {
         if let Some(f) = self.fonts.borrow().get(&key) {
             return Ok(f.clone());
         }
+        let own = self.own_font.borrow();
         let f = unsafe {
             self.dwrite.CreateTextFormat(
-                if s.icon { self.icon_font } else { self.ui_font },
+                if s.icon { self.icon_font } else if own.is_empty() { self.ui_font } else { PCWSTR(own.as_ptr()) },
                 None,
                 DWRITE_FONT_WEIGHT(s.weight),
                 DWRITE_FONT_STYLE_NORMAL,
@@ -399,19 +441,41 @@ impl Pixels {
     }
 }
 
+/// How a surface gets onto its window.
+enum Show {
+    Plain(IDCompositionDevice, #[allow(dead_code)] IDCompositionTarget),
+    Glass(crate::glass::Glass),
+}
+
 pub struct Surface {
     pub gfx: Rc<Gfx>,
     swap: IDXGISwapChain1,
     dc: ID2D1DeviceContext,
     brush: ID2D1SolidColorBrush,
-    _target: IDCompositionTarget,
-    dcomp: IDCompositionDevice,
+    show: Show,
+    /// The blurred wallpaper, once it's needed, and where it goes.
+    wall: RefCell<Option<ID2D1Bitmap1>>,
     pub px: (u32, u32),
     pub scale: f32,
 }
 
 impl Surface {
     pub fn new(hwnd: HWND, w: u32, h: u32, scale: f32) -> Result<Surface> {
+        Self::make(hwnd, w, h, scale, None)
+    }
+    /// For a borderless window in the smooth look. Falls back to a plain one where glass isn't possible.
+    pub fn glass(hwnd: HWND, w: u32, h: u32, scale: f32, t: &crate::theme::Theme) -> Result<Surface> {
+        let live = t.sm.is_some_and(|x| x.glass == crate::config::SmGlass::Live);
+        let how = live.then_some(if t.dark { 1.55 } else { 1.35 });
+        if t.sm.is_some() {
+            match Self::make(hwnd, w, h, scale, Some(how)) {
+                Err(e) => crate::log(&format!("no glass on this PC: {e}")),
+                ok => return ok,
+            }
+        }
+        Self::make(hwnd, w, h, scale, None)
+    }
+    fn make(hwnd: HWND, w: u32, h: u32, scale: f32, glass: Option<Option<f32>>) -> Result<Surface> {
         unsafe {
             let gfx = Gfx::get()?;
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
@@ -429,16 +493,21 @@ impl Surface {
                 ..Default::default()
             };
             let swap = factory.CreateSwapChainForComposition(&gfx.dxgi, &desc, None)?;
-            let dcomp: IDCompositionDevice = DCompositionCreateDevice(&gfx.dxgi)?;
-            let target = dcomp.CreateTargetForHwnd(hwnd, true)?;
-            let visual = dcomp.CreateVisual()?;
-            visual.SetContent(&swap)?;
-            target.SetRoot(&visual)?;
-            dcomp.Commit()?;
+            let show = if let Some(live) = glass {
+                Show::Glass(crate::glass::Glass::new(hwnd, &swap, live)?)
+            } else {
+                let dcomp: IDCompositionDevice = DCompositionCreateDevice(&gfx.dxgi)?;
+                let target = dcomp.CreateTargetForHwnd(hwnd, true)?;
+                let visual = dcomp.CreateVisual()?;
+                visual.SetContent(&swap)?;
+                target.SetRoot(&visual)?;
+                dcomp.Commit()?;
+                Show::Plain(dcomp, target)
+            };
             let dc = gfx.d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = dc.CreateSolidColorBrush(&Rgba::default().d2d(), None)?;
-            let s = Surface { gfx, swap, dc, brush, _target: target, dcomp, px, scale };
+            let s = Surface { gfx, swap, dc, brush, show, wall: Default::default(), px, scale };
             s.bind()?;
             Ok(s)
         }
@@ -488,8 +557,84 @@ impl Surface {
         unsafe {
             self.dc.EndDraw(None, None)?;
             self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
-            self.dcomp.Commit()
+            if let Show::Plain(d, _) = &self.show { d.Commit() } else { Ok(()) }
         }
+    }
+    pub fn is_glass(&self) -> bool {
+        matches!(self.show, Show::Glass(_))
+    }
+    /// Round the glass, and shrink or fade it as a whole. `rad` in drawing units.
+    pub fn form(&self, rad: f32, scale: f32, opacity: f32) {
+        if let Show::Glass(g) = &self.show {
+            let _ = g.set(self.px, rad * self.scale, scale, opacity);
+        }
+    }
+    fn falling(&self, a: R, top: Rgba, bottom: Rgba) -> Result<ID2D1LinearGradientBrush> {
+        unsafe {
+            let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: top.d2d() }, D2D1_GRADIENT_STOP { position: 1.0, color: bottom.d2d() }];
+            let stops = self.dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let line = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: 0.0, y: a.y }, endPoint: Vector2 { x: 0.0, y: a.bottom() } };
+            self.dc.CreateLinearGradientBrush(&line, None, &stops)
+        }
+    }
+    /// Fill with a colour that turns into another one towards the bottom.
+    pub fn pour(&self, a: R, rad: f32, top: Rgba, bottom: Rgba) {
+        if let Ok(b) = self.falling(a, top, bottom) {
+            let rr = D2D1_ROUNDED_RECT { rect: a.d2d(), radiusX: rad, radiusY: rad };
+            unsafe { self.dc.FillRoundedRectangle(&rr, &b) }
+        }
+    }
+    /// Like `stroke`, from one colour to another.
+    pub fn edge(&self, a: R, rad: f32, top: Rgba, bottom: Rgba, w: f32) {
+        if let Ok(b) = self.falling(a, top, bottom) {
+            let rad = (rad - w / 2.0).max(0.0);
+            let rr = D2D1_ROUNDED_RECT { rect: a.inset(w / 2.0).d2d(), radiusX: rad, radiusY: rad };
+            unsafe { self.dc.DrawRoundedRectangle(&rr, &b, w, None) }
+        }
+    }
+    /// Light that spreads inside a control from where it was pressed. `k` goes from 0 to 1.
+    pub fn bloom(&self, a: R, rad: f32, (x, y): (f32, f32), k: f32, c: Rgba) {
+        let go = || -> Result<()> {
+            unsafe {
+                let fade = if k < 0.15 { 0.7 + 2.0 * k } else if k < 0.4 { 1.0 - (k - 0.15) } else { 0.75 * (1.0 - k) / 0.6 };
+                let at = |position: f32, a: f32| D2D1_GRADIENT_STOP { position, color: c.fade(a * fade).d2d() };
+                let stops = [at(0.0, 1.0), at(0.35, 0.62), at(0.7, 0.18), at(1.0, 0.0)];
+                let stops = self.dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                let far = (x - a.x).max(a.right() - x).hypot((y - a.y).max(a.bottom() - y)) * 1.35;
+                let size = far * (0.12 + 0.88 * (1.0 - (1.0 - k).powi(4)));
+                let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { x, y }, radiusX: size, radiusY: size, ..Default::default() };
+                let b = self.dc.CreateRadialGradientBrush(&p, None, &stops)?;
+                let rr = D2D1_ROUNDED_RECT { rect: a.d2d(), radiusX: rad, radiusY: rad };
+                self.dc.FillRoundedRectangle(&rr, &b);
+                Ok(())
+            }
+        };
+        let _ = go();
+    }
+    /// A picture stretched over `to`, seen through the rounded shape `a`.
+    pub fn photo(&self, b: &ID2D1Bitmap1, to: R, a: R, rad: f32) {
+        unsafe {
+            let size = b.GetSize();
+            let place = Matrix3x2 { m11: to.w / size.width, m12: 0.0, m21: 0.0, m22: to.h / size.height, m31: to.x, m32: to.y };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES1 { interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, ..Default::default() };
+            let look = D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: place };
+            if let Ok(brush) = self.dc.CreateBitmapBrush(b, Some(&how), Some(&look)) {
+                let rr = D2D1_ROUNDED_RECT { rect: a.d2d(), radiusX: rad, radiusY: rad };
+                self.dc.FillRoundedRectangle(&rr, &brush);
+            }
+        }
+    }
+    /// The wallpaper as glass. `get` tells where the screen is, seen from this window, and
+    /// brings the picture when asked to.
+    pub fn wallpaper(&self, a: R, rad: f32, get: impl FnOnce(bool) -> Option<(Option<Pixels>, R)>) -> bool {
+        let mut wall = self.wall.borrow_mut();
+        let Some((p, at)) = get(wall.is_none()) else { return false };
+        if let Some(p) = p {
+            *wall = self.bitmap(&p).ok();
+        }
+        let Some(b) = &*wall else { return false };
+        self.photo(b, at, a, rad);
+        true
     }
 
     fn paint(&self, c: Rgba) -> &ID2D1SolidColorBrush {

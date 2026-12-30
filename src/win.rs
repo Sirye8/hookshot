@@ -1,6 +1,6 @@
 //! Borderless and framed windows that draw themselves, sharing one window procedure.
 use crate::{
-    config::{Corners, Material},
+    config::{Corners, Material, SmGlass},
     theme::Theme,
     ui::Input,
 };
@@ -124,6 +124,18 @@ pub fn dress(h: HWND, t: &Theme, corners: Corners, popup: bool) {
         ((v & 0xFF) << 16) | (v & 0xFF00) | (v >> 16)
     };
     set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, BOOL::from(t.dark));
+    if popup && let Some(x) = &t.sm {
+        // Glass, shape, edge and shadow are all ours here.
+        set(h, DWMWA_USE_HOSTBACKDROPBRUSH, BOOL::from(x.glass == SmGlass::Live));
+        set(h, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
+        set(h, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
+        const NONE: u32 = 0xFFFF_FFFE;
+        set(h, DWMWA_BORDER_COLOR, NONE);
+        unsafe {
+            let _ = DwmExtendFrameIntoClientArea(h, &MARGINS::default());
+        }
+        return;
+    }
     set(h, DWMWA_SYSTEMBACKDROP_TYPE, match t.material {
         Material::Solid => DWMSBT_NONE,
         Material::Mica => DWMSBT_MAINWINDOW,

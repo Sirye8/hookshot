@@ -4,6 +4,7 @@ use crate::{
     config::{self, AfterUpload, Choice, Click, Config, DragPicture, Layout, MonitorPick, Motion, Position, Service},
     gfx::*,
     history,
+    smooth::{self, Shadow},
     theme::Theme,
     ui::*,
     upload, win,
@@ -61,6 +62,10 @@ pub struct Popup {
     flung: bool,
     /// Last position, size and opacity given to Windows.
     placed: Option<(i32, i32, i32, i32, u8)>,
+    shadow: Shadow,
+    /// How fast it moves up or down, for the smooth look's springs.
+    pace: f32,
+    step: f32,
 }
 
 struct Geo {
@@ -109,9 +114,15 @@ impl Popup {
             speed: 0.0,
             flung: false,
             placed: None,
+            shadow: Shadow::default(),
+            pace: 0.0,
+            step: 0.0,
             state,
         }));
-        let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+        let mut ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if theme.sm.is_none() {
+            ex |= WS_EX_LAYERED;
+        }
         let h = win::create(p.clone(), w!("Hookshot"), ex, WS_POPUP, RECT::default())?;
         win::dress(h, &theme, c.corners, true);
         if c.hide_from_capture {
@@ -161,7 +172,15 @@ impl Popup {
     }
     pub fn retheme(&mut self, h: HWND) {
         let c = config::get();
-        self.theme = Theme::resolve(&c, self.thumb.accent());
+        let old = std::mem::replace(&mut self.theme, Theme::resolve(&c, self.thumb.accent()));
+        if old.sm != self.theme.sm {
+            // Another kind of glass needs another kind of surface.
+            (self.surface, self.bitmap, self.placed, self.shadow) = (None, None, None, Shadow::default());
+            unsafe {
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) & !(WS_EX_LAYERED.0 as isize);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, if self.theme.sm.is_some() { ex } else { ex | WS_EX_LAYERED.0 as isize });
+            }
+        }
         win::dress(h, &self.theme, c.corners, true);
         win::redraw(h);
     }
@@ -260,13 +279,41 @@ impl Popup {
         } as f32;
         // Make room smoothly when a neighbour comes or goes.
         let cur = self.y.unwrap_or(y);
-        let cur = if (y - cur).abs() < 1.0 || c.motion == Motion::Off { y } else { cur + (y - cur) * 0.22 };
+        let sm = self.theme.sm;
+        let cur = if (y - cur).abs() < 1.0 && self.pace.abs() < 30.0 || c.motion == Motion::Off || sm.is_some_and(|x| x.still) {
+            self.pace = 0.0;
+            y
+        } else if let Some(x) = sm {
+            let z = if x.springy { 0.82 } else { 1.0 };
+            let (mut at, dt) = (cur, self.step.min(0.05) * x.speed / 8.0);
+            for _ in 0..8 {
+                self.pace += (484.0 * (y - at) - 2.0 * z * 22.0 * self.pace) * dt;
+                at += self.pace * dt;
+            }
+            at
+        } else {
+            cur + (y - cur) * 0.22
+        };
         self.y = Some(cur);
         let slide = if c.motion == Motion::Slide { (1.0 - self.show) * 28.0 * k * if down { -1.0 } else { 1.0 } } else { 0.0 };
         // Swiped aside: move along and fade a little.
         let x = x + (self.dx * out).round() as i32;
         let left = 1.0 - (self.dx / w as f32).clamp(0.0, 1.0) * 0.6;
         let to = (x, (cur + slide).round() as i32, w, ht, (self.show * left * 255.0).round() as u8);
+        if sm.is_some() {
+            let on = self.placed.replace(to) != Some(to);
+            if on {
+                unsafe {
+                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), to.0, to.1, to.2, to.3, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                }
+            }
+            // Nothing behind the glass until the glass is there.
+            if self.surface.is_some() {
+                let rad = self.theme.rad(0.0, 24.0);
+                self.shadow.follow(h, &self.theme, (to.0, to.1, to.2, to.3), k, rad, to.4 as f32 / 255.0, c.hide_from_capture);
+            }
+            return;
+        }
         // Asking Windows for what it already has still makes it repaint us.
         if self.placed.replace(to) != Some(to) {
             unsafe {
@@ -352,16 +399,18 @@ impl View for Popup {
     fn frame(&mut self, h: HWND) -> Next {
         let c = config::get();
         let dt = self.last.elapsed().as_secs_f32().min(0.1);
-        self.last = Instant::now();
+        (self.last, self.step) = (Instant::now(), dt);
         if self.wait > 0.0 && !self.closing {
             self.wait -= dt;
             return Next::After((self.wait * 1000.0).clamp(10.0, 90.0) as u32);
         }
 
         // Enter and leave.
-        let quick = c.motion == Motion::Off || !win::animations_on();
+        let sm = self.theme.sm;
+        let quick = c.motion == Motion::Off || sm.map_or(!win::animations_on(), |x| x.still);
+        let pace = c.speed * sm.map_or(1.0, |x| x.speed);
         let to = if self.closing { 0.0 } else { 1.0 };
-        self.show += (to - self.show) * if quick { 1.0 } else { 1.0 - (-dt * c.speed * if self.closing { 26.0 } else { 17.0 }).exp() };
+        self.show += (to - self.show) * if quick { 1.0 } else { 1.0 - (-dt * pace * if self.closing { 26.0 } else { 17.0 }).exp() };
         if (to - self.show).abs() < 0.01 {
             self.show = to;
         }
@@ -390,7 +439,7 @@ impl View for Popup {
         let k = self.factor(&c);
         let ok = match &mut self.surface {
             Some(s) => s.resize(pw, ph, k),
-            none => Surface::new(h, pw, ph, k).map(|s| *none = Some(s)),
+            none => Surface::glass(h, pw, ph, k, &self.theme).map(|s| *none = Some(s)),
         };
         if let Err(e) = ok {
             crate::log(&format!("popup could not draw: {e}"));
@@ -403,15 +452,27 @@ impl View for Popup {
         let t = self.theme;
         let g = Self::geo(&c);
         s.begin();
-        s.fill(r(0.0, 0.0, g.w, g.h), 0.0, t.backdrop(t.bg));
+        let (whole, rad) = (r(0.0, 0.0, g.w, g.h), t.rad(0.0, 24.0));
+        smooth::glass(s, &t, h, whole, rad);
+        if sm.is_some() {
+            let gone = (self.dx / (g.w * k)).clamp(0.0, 1.0) * 0.6;
+            s.form(rad, 0.93 + 0.07 * self.show, self.show * (1.0 - gone));
+        }
 
         // Picture.
-        s.fill(g.thumb, 5.0, t.text.alpha(0.06));
+        let soft = t.rad(5.0, 12.0);
+        s.fill(g.thumb, soft, t.text.alpha(0.06));
         let over_thumb = self.input.inside && g.thumb.has(self.input.x, self.input.y);
         if let Some(b) = &self.bitmap {
             let a = g.thumb.inset(1.0).fit(self.thumb.w as f32, self.thumb.h as f32);
-            s.image(b, a, 1.0);
-            s.stroke(a, 0.0, t.text.alpha(0.14), 1.0);
+            if sm.is_some() {
+                let rad = (soft - 1.0).clamp(0.0, a.w.min(a.h) / 4.0);
+                s.photo(b, a, a, rad);
+                s.stroke(a, rad, t.text.alpha(0.14), 1.0);
+            } else {
+                s.image(b, a, 1.0);
+                s.stroke(a, 0.0, t.text.alpha(0.14), 1.0);
+            }
         }
         let mut acts = vec![];
         if over_thumb && self.input.pressed {
@@ -435,12 +496,13 @@ impl View for Popup {
             }
         }
 
-        let bar = r(0.0, g.h - 3.0, g.w, 3.0);
+        // Along the bottom edge, or a little inside it where that is round.
+        let bar = if sm.is_some() { r(26.0, g.h - 6.5, g.w - 52.0, 3.0) } else { r(0.0, g.h - 3.0, g.w, 3.0) };
         let compact = c.layout == Layout::Compact;
         let mut ui = Ui::new(s, &t, &mut self.mem, &mut self.input);
         let fade = ui.m.ease(hash("state"), 1.0, 180.0);
         let hov = ui.m.ease(hash("thumb"), over_thumb as u8 as f32, 130.0);
-        s.stroke(g.thumb, 5.0, t.text.alpha(0.10 + 0.3 * hov), 1.0);
+        s.stroke(g.thumb, soft, t.text.alpha(0.10 + 0.3 * hov), 1.0);
         let mut x = g.row.x;
         let mut hint: Option<&str> = None;
         let btn = |x: &mut f32, w: f32| {
@@ -486,7 +548,7 @@ impl View for Popup {
             State::Uploading { to, k } => {
                 let v = ui.m.ease(hash("bar"), k.min(1.0), 200.0);
                 if compact {
-                    s.fill(r(0.0, bar.y, g.w * v, 3.0), 0.0, t.accent);
+                    s.fill(r(bar.x, bar.y, bar.w * v, 3.0), t.rad(0.0, 1.5), t.accent);
                 } else {
                     let a = r(g.row.x, g.row.y + 14.0, g.row.w - 78.0, 4.0);
                     s.fill(a, 2.0, t.text.alpha(0.16));
@@ -546,7 +608,7 @@ impl View for Popup {
             State::Note(a, b) => (a.clone(), b.clone(), Some((glyph::CHECK, t.good))),
             State::Problem(a, b) => (a.clone(), b.clone(), Some((glyph::WARN, t.danger))),
         };
-        if ui.icon_button("close", glyph::CLOSE, g.close, t.text2).clicked {
+        if ui.icon_button("close", glyph::CLOSE, if sm.is_some() && !compact { r(g.close.x - 3.0, g.close.y + 3.0, 30.0, 30.0) } else { g.close }, t.text2).clicked {
             acts.push(Act::Dismiss);
         }
         let mut a = g.title;
@@ -569,8 +631,11 @@ impl View for Popup {
 
         // Time left, as a thin line along the bottom edge.
         if c.countdown && self.state == State::Ask {
-            s.fill(r(0.0, g.h - 2.0, g.w * (self.left / c.seconds).clamp(0.0, 1.0), 2.0), 0.0, t.accent.alpha(0.8));
+            let part = (self.left / c.seconds).clamp(0.0, 1.0);
+            let at = if sm.is_some() { r(bar.x, bar.y, bar.w * part, 3.0) } else { r(0.0, g.h - 2.0, g.w * part, 2.0) };
+            s.fill(at, t.rad(0.0, 1.5), t.accent.alpha(0.8));
         }
+        smooth::rim(s, &t, whole, rad);
         ui.finish();
         let drawn = s.end();
         for a in acts {

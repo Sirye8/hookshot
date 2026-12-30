@@ -42,6 +42,7 @@ const TEXTS: &[(&str, &str)] = &[
             "\n\nmemchr\n\n", include_str!("../licenses/LICENSE-memchr"),
             "\n\nzmij\n\n", include_str!("../licenses/LICENSE-zmij"),
             "\n\nwindows-rs\n\n", include_str!("../licenses/LICENSE-windows-rs"),
+            "\n\nsmooth\n\n", include_str!("../licenses/LICENSE-smooth"),
         ),
     ),
 ];
@@ -281,7 +282,7 @@ impl Setup {
         let cfg = (*config::get()).clone();
         // Hookshot's own orange, from its icon, whatever the Windows accent is.
         let look = Config { material: Material::Mica, accent_mode: AccentMode::Custom, accent: 0xFFB04D, ..cfg.clone() };
-        let theme = Theme::resolve(&look, None);
+        let theme = Theme::resolve(&Config { smooth: false, ..look }, None);
         let left = if job == Job::Remove {
             history::list().iter().filter(|e| e.until.is_some() && upload::can_delete(e.service, &e.delete)).count()
         } else {

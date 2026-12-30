@@ -3,12 +3,13 @@ use crate::{
     app::{Ev, post},
     config,
     gfx::*,
+    smooth::{self, Shadow},
     theme::Theme,
     ui::*,
     win,
     win::{Next, View},
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Instant};
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -41,13 +42,18 @@ pub struct Flyout {
     pick: Option<usize>,
     size: (f32, f32),
     closing: bool,
+    shadow: Shadow,
+    born: Instant,
 }
 
+fn pad(t: &Theme) -> f32 {
+    if t.sm.is_some() { 7.0 } else { 4.0 }
+}
 /// Open next to a point in screen pixels, wherever it fits on that monitor.
 pub fn open(items: Vec<Item>, at: POINT, width: f32) -> windows::core::Result<()> {
     let c = config::get();
     let theme = Theme::resolve(&c, None);
-    let h = items.iter().map(|i| if i.ev.is_some() { ROW } else { GAP }).sum::<f32>() + 8.0;
+    let h = items.iter().map(|i| if i.ev.is_some() { ROW } else { GAP }).sum::<f32>() + 2.0 * pad(&theme);
     let (info, k) = win::monitor_info(unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) });
     let (pw, ph) = ((width * k).round() as i32, (h * k).round() as i32);
     let a = info.rcWork;
@@ -65,6 +71,8 @@ pub fn open(items: Vec<Item>, at: POINT, width: f32) -> windows::core::Result<()
         pick: None,
         size: (width, h),
         closing: false,
+        shadow: Shadow::default(),
+        born: Instant::now(),
     }));
     let rect = RECT { left: x, top: y, right: x + pw, bottom: y + ph };
     let w = win::create(v, w!("Hookshot menu"), WS_EX_TOPMOST | WS_EX_TOOLWINDOW, WS_POPUP, rect)?;
@@ -116,7 +124,7 @@ impl View for Flyout {
         let go = self.input.take(VK_RETURN) || self.input.take(VK_SPACE);
         let (pw, ph) = win::client_px(h);
         if self.surface.is_none() {
-            self.surface = Surface::new(h, pw, ph, win::dpi(h)).ok();
+            self.surface = Surface::glass(h, pw, ph, win::dpi(h), &self.theme).ok();
         }
         let Some(s) = &mut self.surface else { return Next::Close };
         if s.resize(pw, ph, pw as f32 / self.size.0).is_err() {
@@ -125,10 +133,24 @@ impl View for Flyout {
         let s = self.surface.as_ref().unwrap();
         let t = self.theme;
         s.begin();
-        s.fill(r(0.0, 0.0, self.size.0, self.size.1), 0.0, t.backdrop(t.bg));
+        let (whole, rad) = (r(0.0, 0.0, self.size.0, self.size.1), t.rad(0.0, 18.0));
+        smooth::glass(s, &t, h, whole, rad);
+        let mut moving = false;
+        if let Some(x) = &t.sm {
+            let k = if x.still { 1.0 } else { (self.born.elapsed().as_secs_f32() / 0.14 * x.speed).min(1.0) };
+            moving = k < 1.0;
+            let k = 1.0 - (1.0 - k).powi(4);
+            s.form(rad, 0.93 + 0.07 * k, k);
+            let mut b = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(h, &mut b);
+            }
+            self.shadow.follow(h, &t, (b.left, b.top, b.right - b.left, b.bottom - b.top), s.scale, rad, k, false);
+        }
         let keyboard = self.mem.keyboard;
         let _ui = Ui::new(s, &t, &mut self.mem, &mut self.input);
-        let mut y = 4.0;
+        let p = pad(&t);
+        let mut y = p;
         let mut chosen = None;
         for (n, it) in self.items.iter().enumerate() {
             if it.ev.is_none() {
@@ -136,13 +158,13 @@ impl View for Flyout {
                 y += GAP;
                 continue;
             }
-            let a = r(4.0, y, self.size.0 - 8.0, ROW);
+            let a = r(p, y, self.size.0 - 2.0 * p, ROW);
             let over = self.input.inside && a.has(self.input.x, self.input.y);
             if over && !keyboard {
                 self.pick = Some(n);
             }
             if self.pick == Some(n) {
-                s.fill(a.inset(1.0), 5.0, t.hover);
+                s.fill(a.inset(1.0), t.rad(5.0, 11.0), t.hover);
             }
             s.icon(it.icon, r(a.x + 8.0, a.y, 22.0, a.h), 15.0, t.text2);
             let note = if it.note.is_empty() { 0.0 } else { s.measure(&it.note, CAPTION, 400.0).0 + 10.0 };
@@ -156,6 +178,7 @@ impl View for Flyout {
         if go {
             chosen = self.pick;
         }
+        smooth::rim(s, &t, whole, rad);
         if s.end().is_err() {
             return Next::Close;
         }
@@ -165,6 +188,6 @@ impl View for Flyout {
             }
             return Next::Close;
         }
-        Next::Idle
+        if moving { Next::Now } else { Next::Idle }
     }
 }

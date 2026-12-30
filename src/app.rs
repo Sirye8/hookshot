@@ -105,6 +105,8 @@ pub enum Ev {
     Panel(Page),
     PanelClosed,
     NewSnip,
+    /// The wallpaper was looked at for the smooth look.
+    Retheme,
     /// Look at the PrtSc helper, after changing it if asked, and tell the settings window.
     Helper(Option<helper::Do>),
     HelperIs(helper::Status, Option<helper::Do>),
@@ -1401,6 +1403,7 @@ fn handle(e: Ev) {
             }
         }
         Ev::Snipped(png, seq, front, edited) => snipped(png, seq, front, edited),
+        Ev::Retheme => retheme(),
         Ev::Helper(what) => sys::aside(move || {
             let failed = what.filter(|w| !helper::go(*w));
             post(Ev::HelperIs(helper::status(), failed));

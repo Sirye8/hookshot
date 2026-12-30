@@ -100,6 +100,10 @@ struct Edit {
 #[derive(Default)]
 pub struct Mem {
     anim: HashMap<u64, f32>,
+    /// How fast springs are moving.
+    pace: HashMap<u64, f32>,
+    /// Where and when a control was pressed last, for the light that spreads from there.
+    bloom: Option<(u64, f32, f32, Instant)>,
     heights: HashMap<u64, f32>,
     active: u64,
     pub focus: u64,
@@ -132,6 +136,23 @@ impl Mem {
             self.busy = true
         }
         *v
+    }
+    /// Like `ease`, but with some swing: `omega` is how fast, `zeta` how soon it calms down.
+    pub fn spring(&mut self, id: u64, to: f32, omega: f32, zeta: f32) -> f32 {
+        let mut v = *self.anim.entry(id).or_insert(to);
+        let pace = self.pace.entry(id).or_insert(0.0);
+        if self.dt > 1.0 || (to - v).abs() < 0.002 * to.abs().max(1.0) && pace.abs() < 0.05 * to.abs().max(1.0) {
+            (v, *pace) = (to, 0.0);
+        } else {
+            for _ in 0..8 {
+                let dt = self.dt / 8.0;
+                *pace += (omega * omega * (to - v) - 2.0 * zeta * omega * *pace) * dt;
+                v += *pace * dt;
+            }
+            self.busy = true;
+        }
+        self.anim.insert(id, v);
+        v
     }
     pub fn start(&mut self, id: u64, from: f32) {
         self.anim.insert(id, from);
@@ -197,6 +218,9 @@ impl<'a> Ui<'a> {
         // After an idle pause, don't let the first step jump to the end.
         m.dt = m.last.map_or(0.016, |l| (now - l).as_secs_f32()).min(0.034);
         m.last = Some(now);
+        if let Some(x) = &t.sm {
+            m.dt = if x.still { 1000.0 } else { m.dt * x.speed };
+        }
         (m.busy, m.wake, m.tip) = (false, None, None);
         let order = std::mem::take(&mut m.order);
         if i.pressed {
@@ -236,6 +260,7 @@ impl<'a> Ui<'a> {
         if hover && self.i.pressed {
             self.m.active = id;
             self.m.focus = id;
+            self.m.bloom = Some((id, self.i.x, self.i.y, Instant::now()));
         }
         let mut clicked = false;
         if self.m.active == id && self.i.released {
@@ -282,12 +307,32 @@ impl<'a> Ui<'a> {
         let k = self.m.ease(id ^ ON, on as u8 as f32, 120.0);
         let sh = self.shade(id, p);
         let (t, s) = (*self.t, self.s);
-        s.fill(a, 5.0, sh);
-        s.fill(a, 5.0, t.accent.alpha(0.2 * k));
+        let rad = self.rad(a, 12.0);
+        s.fill(a, rad, sh);
+        s.fill(a, rad, t.accent.alpha(0.2 * k));
+        self.glow(id, a, rad, t.text.alpha(0.12));
         icon(s, a, if enabled { t.text.mix(t.accent_text, k) } else { t.text.alpha(0.32) });
-        self.ring(id, a, 5.0);
+        self.ring(id, a, rad);
         self.tip(key, tip, a, p.hover);
         p.clicked
+    }
+    /// Corner radius of a control: the usual one, or a rounder one in the smooth look.
+    fn rad(&self, a: R, smooth: f32) -> f32 {
+        self.t.rad(5.0, smooth.min(a.h / 2.0))
+    }
+    /// In the smooth look a press lights up the control from where the pointer is.
+    fn glow(&mut self, id: u64, a: R, rad: f32, c: Rgba) {
+        if let (Some(x), Some((which, px, py, since))) = (&self.t.sm, self.m.bloom)
+            && which == id
+        {
+            let k = since.elapsed().as_secs_f32() / 0.42 * x.speed;
+            if k < 1.0 && !x.still {
+                self.s.bloom(a, rad, (px, py), k, c);
+                self.m.busy = true;
+            } else {
+                self.m.bloom = None;
+            }
+        }
     }
     pub fn focused(&self, id: u64) -> bool {
         self.m.keyboard && self.m.focus == id
@@ -314,19 +359,23 @@ impl<'a> Ui<'a> {
         let (h, d) = self.hover(id, p);
         let (t, s) = (*self.t, self.s);
         // Give a little under the press.
-        let a = a.inset(0.9 * d);
+        let a = a.inset(if t.sm.is_some() { 1.6 * d } else { 0.9 * d });
+        let rad = self.rad(a, 14.0);
         match kind {
             Kind::Primary => {
-                s.fill(a, 5.0, self.accent(h, d));
+                s.fill(a, rad, self.accent(h, d));
+                self.glow(id, a, rad, t.on_accent.alpha(0.18));
                 s.text(label, a, STRONG.center(), t.on_accent);
             }
             _ => {
-                s.fill(a, 5.0, t.raised.mix(t.text, 0.07 * h * (1.0 - 0.6 * d)));
-                s.stroke(a, 5.0, t.edge, 1.0);
+                let (fill, edge) = t.button();
+                s.fill(a, rad, fill.mix(t.text, 0.07 * h * (1.0 - 0.6 * d)));
+                s.stroke(a, rad, edge, 1.0);
+                self.glow(id, a, rad, t.text.alpha(0.12));
                 s.text(label, a, BODY.center(), if kind == Kind::Danger { t.danger } else { t.text });
             }
         }
-        self.ring(id, a, 5.0);
+        self.ring(id, a, rad);
         p.clicked
     }
     /// Lighten or darken away from the label so it never loses contrast.
@@ -341,16 +390,20 @@ impl<'a> Ui<'a> {
         let (pm, pe) = (self.act(m, main), self.act(e, side));
         let ((mh, md), (eh, ed)) = (self.hover(m, pm), self.hover(e, pe));
         let (t, s) = (*self.t, self.s);
+        let rad = self.rad(a, 14.0);
         for (part, h, d) in [(main, mh, md), (side, eh, ed)] {
             s.clip(part);
-            s.fill(a, 5.0, self.accent(h, d));
+            s.fill(a, rad, self.accent(h, d));
             s.unclip();
         }
+        s.clip(main);
+        self.glow(m, a, rad, t.on_accent.alpha(0.18));
+        s.unclip();
         s.fill(r(side.x - 0.5, a.y + 7.0, 1.0, a.h - 14.0), 0.0, t.on_accent.alpha(0.3));
         s.text(label, main, STRONG.center(), t.on_accent);
         s.icon(glyph::DOWN, r(side.x, side.y + ed, side.w - 1.0, side.h), 10.0, t.on_accent);
-        self.ring(m, main, 5.0);
-        self.ring(e, side, 5.0);
+        self.ring(m, main, rad);
+        self.ring(e, side, rad);
         (pm.clicked, pe.clicked)
     }
     pub fn icon_button(&mut self, key: &str, g: char, a: R, c: Rgba) -> Resp {
@@ -358,9 +411,11 @@ impl<'a> Ui<'a> {
         // Reach into the gap so neighbours meet without dead space.
         let p = self.act(id, a.inset(-1.0));
         let sh = self.shade(id, p);
-        self.s.fill(a, 5.0, sh);
+        let rad = self.rad(a, 100.0);
+        self.s.fill(a, rad, sh);
+        self.glow(id, a, rad, self.t.text.alpha(0.12));
         self.s.icon(g, a, if p.down { 14.0 } else { 15.0 }, c);
-        self.ring(id, a, 5.0);
+        self.ring(id, a, rad);
         p
     }
     pub fn toggle(&mut self, key: &str, on: &mut bool, a: R) -> bool {
@@ -368,6 +423,22 @@ impl<'a> Ui<'a> {
         let p = self.act(id, a);
         if p.clicked {
             *on = !*on;
+        }
+        if let Some(x) = self.t.sm {
+            let to = *on as u8 as f32;
+            let k = if x.springy { self.m.spring(id ^ ON, to, 25.0, 0.62) } else { self.m.ease(id ^ ON, to, 160.0) };
+            let (h, d) = self.hover(id, p);
+            let (t, s) = (*self.t, self.s);
+            let b = r(a.right() - 42.0, a.y + (a.h - 24.0) / 2.0, 42.0, 24.0);
+            let c = k.clamp(0.0, 1.0);
+            s.fill(b, 12.0, x.track.mix(t.accent, c).mix(t.text, 0.05 * h));
+            self.glow(id, b, 12.0, t.text.alpha(0.12));
+            // Swings a little past its place, and gets longer under the press.
+            let (cx, long) = ((b.x + 12.0 + k * 18.0).clamp(b.x + 10.0, b.right() - 10.0), d * 3.0);
+            let knob = r(cx - 8.5 - long * c, b.y + 3.5, 17.0 + long, 17.0);
+            s.fill(knob, 8.5, if t.dark { t.text } else { Rgba::hex(0xFFFFFF) }.mix(t.on_accent, c));
+            self.ring(id, b, 12.0);
+            return p.clicked;
         }
         let k = self.m.ease(id ^ ON, *on as u8 as f32, 160.0);
         let (h, d) = self.hover(id, p);
@@ -390,6 +461,9 @@ impl<'a> Ui<'a> {
         let id = hash(key);
         let p = self.act(id, a);
         let track = r(a.x + 72.0, a.y + a.h / 2.0 - 2.0, a.w - 82.0, 4.0);
+        // The smooth look fills a thick bar instead of moving a knob along a line.
+        let thick = self.t.sm.map(|x| (x, r(a.x + 72.0, a.y + a.h / 2.0 - 13.0, a.w - 72.0, 26.0)));
+        let track = thick.map_or(track, |(_, b)| r(b.x + 13.0, b.y, b.w - 26.0, b.h));
         let old = *v;
         if p.down {
             *v = lo + ((self.i.x - track.x) / track.w).clamp(0.0, 1.0) * (hi - lo);
@@ -407,6 +481,13 @@ impl<'a> Ui<'a> {
         let (h, _) = self.hover(id, Resp { hover: p.hover || p.down, ..p });
         let (t, s) = (*self.t, self.s);
         s.text(label, r(a.x, a.y, 60.0, a.h), BODY.right(), t.text2);
+        if let Some((x, b)) = thick {
+            let rad = t.rad(0.0, 13.0);
+            s.fill(b, rad, x.track.mix(t.text, 0.05 * h));
+            s.fill(r(b.x, b.y, 26.0 + track.w * k, b.h), rad, t.accent);
+            self.ring(id, b, rad);
+            return *v != old;
+        }
         s.fill(track, 2.0, t.text.alpha(0.22));
         s.fill(r(track.x, track.y, track.w * k, 4.0), 2.0, t.accent);
         let (cx, cy) = (track.x + track.w * k, track.y + 2.0);
@@ -428,11 +509,13 @@ impl<'a> Ui<'a> {
         }
         let (h, _) = self.hover(id, p);
         let (t, s) = (*self.t, self.s);
-        s.fill(a, 5.0, t.raised.mix(t.text, 0.07 * h));
-        s.stroke(a, 5.0, t.edge, 1.0);
+        let (rad, (fill, edge)) = (self.rad(a, 14.0), t.button());
+        s.fill(a, rad, fill.mix(t.text, 0.07 * h));
+        s.stroke(a, rad, edge, 1.0);
+        self.glow(id, a, rad, t.text.alpha(0.12));
         s.text(items.get(*sel).map_or("", |x| x), r(a.x + 11.0, a.y, a.w - 40.0, a.h), BODY, t.text);
         s.icon(glyph::DOWN, r(a.right() - 30.0, a.y, 22.0, a.h), 11.0, t.text2);
-        self.ring(id, a, 5.0);
+        self.ring(id, a, rad);
         let old = *sel;
         if self.focused(id) && !self.blocked {
             if self.i.take(VK_DOWN) {
@@ -450,6 +533,53 @@ impl<'a> Ui<'a> {
         }
         *sel != old
     }
+    /// How wide `segments` would be, if these few words fit side by side.
+    pub fn segments_width(&self, items: &[String]) -> Option<f32> {
+        self.t.sm?;
+        let w = items.iter().map(|i| self.s.measure(i, BODY, 400.0).0 + 26.0).sum::<f32>() + 6.0;
+        (items.len() <= 5 && w <= 330.0).then_some(w)
+    }
+    /// A few choices next to each other, with a mark that glides to the chosen one.
+    pub fn segments(&mut self, key: &str, items: &[String], sel: &mut usize, a: R) -> bool {
+        let id = hash(key);
+        let (t, s) = (*self.t, self.s);
+        let Some(x) = t.sm else { return false };
+        let old = *sel;
+        let p = self.act(id, a);
+        let rad = t.rad(5.0, 12.0);
+        s.fill(a, rad, x.well);
+        let mut cells = vec![];
+        let mut at = a.x + 3.0;
+        for i in items {
+            let w = s.measure(i, BODY, 400.0).0 + 26.0;
+            cells.push(r(at, a.y + 3.0, w, a.h - 6.0));
+            at += w;
+        }
+        if p.clicked && p.hover && let Some(n) = cells.iter().position(|c| self.i.x < c.right()) {
+            *sel = n;
+        }
+        if self.focused(id) && !self.blocked {
+            if self.i.take(VK_LEFT) {
+                *sel = sel.saturating_sub(1);
+            }
+            if self.i.take(VK_RIGHT) {
+                *sel = (*sel + 1).min(items.len() - 1);
+            }
+        }
+        let Some(c) = cells.get(*sel) else { return false };
+        let z = if x.springy { 0.78 } else { 1.0 };
+        // Measured from the control, so that scrolling doesn't set it off.
+        let left = a.x + self.m.spring(id ^ ON, c.x - a.x, 22.0, z);
+        let wide = self.m.spring(id ^ OPEN, c.w, 22.0, z);
+        let mark = r(left.clamp(a.x + 1.0, a.right() - 12.0), c.y, wide.max(8.0), c.h);
+        s.fill(mark, (rad - 3.0).max(0.0), x.lifted);
+        for (n, (i, c)) in items.iter().zip(&cells).enumerate() {
+            let over = p.hover && c.has(self.i.x, self.i.y);
+            s.text(i, *c, BODY.center(), if n == *sel || over { t.text } else { t.text2 });
+        }
+        self.ring(id, a, rad);
+        *sel != old
+    }
     /// One-line text field. Returns true when the text changed.
     pub fn field(&mut self, key: &str, text: &mut String, hint: &str, secret: bool, a: R) -> bool {
         let id = hash(key);
@@ -463,8 +593,10 @@ impl<'a> Ui<'a> {
         let on = self.m.edit.id == id;
         let changed = on && self.type_into(text, secret);
         let (t, s) = (*self.t, self.s);
-        s.fill(a, 5.0, if on { t.bg } else { t.raised });
-        s.stroke(a, 5.0, if on { t.accent } else { t.edge }, if on { 2.0 } else { 1.0 });
+        let rad = self.rad(a, 14.0);
+        let (idle, edge) = t.sm.map_or((t.raised, t.edge), |x| (x.well, t.edge.alpha(0.0)));
+        s.fill(a, rad, if on { t.sm.map_or(t.bg, |x| x.well) } else { idle });
+        s.stroke(a, rad, if on { t.accent } else { edge }, if on { 2.0 } else { 1.0 });
         let inner = r(a.x + 11.0, a.y, a.w - 22.0, a.h);
         let caret = |x: f32| s.fill(r(x, a.y + 8.0, 1.5, a.h - 16.0), 0.0, t.text);
         s.clip(inner);
@@ -575,15 +707,16 @@ impl<'a> Ui<'a> {
         }
         let (h, _) = self.hover(id, p);
         let (t, s) = (*self.t, self.s);
-        s.fill(b, 5.0, t.raised.mix(t.text, 0.07 * h));
-        s.stroke(b, 5.0, if rec { t.accent } else { t.edge }, if rec { 2.0 } else { 1.0 });
+        let (rad, (fill, edge)) = (self.rad(b, 14.0), t.button());
+        s.fill(b, rad, fill.mix(t.text, 0.07 * h));
+        s.stroke(b, rad, if rec { t.accent } else { edge }, if rec { 2.0 } else { 1.0 });
         let label = match (rec, v.vk) {
             (true, _) => "Press keys, Esc to cancel".to_string(),
             (_, 0) => "Not set".to_string(),
             _ => crate::hotkeys::name(*v),
         };
         s.text(&label, b, BODY.center(), if rec || v.vk == 0 { t.text2 } else { t.text });
-        self.ring(id, b, 5.0);
+        self.ring(id, b, rad);
         changed
     }
     pub fn swatch(&mut self, key: &str, c: Rgba, on: bool, a: R) -> bool {
@@ -605,12 +738,24 @@ impl<'a> Ui<'a> {
         let k = self.m.ease(id ^ ON, on as u8 as f32, 160.0);
         let sh = self.shade(id, p);
         let (t, s) = (*self.t, self.s);
-        s.fill(a, 5.0, sh);
-        s.fill(a, 5.0, t.accent.alpha(0.16 * k));
+        let rad = self.rad(a, 12.0);
+        s.fill(a, rad, sh);
+        match t.sm {
+            // One outline that glides from page to page.
+            Some(x) if on => {
+                let y = self.m.spring(hash("navmark"), a.y, 22.0, if x.springy { 0.82 } else { 1.0 });
+                let mark = r(a.x, y, a.w, a.h);
+                s.fill(mark, rad, t.panel);
+                s.stroke(mark, rad, t.accent, 2.0);
+            }
+            Some(_) => {}
+            None => s.fill(a, rad, t.accent.alpha(0.16 * k)),
+        }
+        self.glow(id, a, rad, t.text.alpha(0.12));
         s.icon(g, r(a.x + 8.0, a.y, 24.0, a.h), 16.0, t.text2.mix(t.accent_text, k));
         let style = if on { STRONG } else { BODY };
         s.text(label, r(a.x + 42.0, a.y, a.w - 48.0, a.h), style, t.text2.mix(t.text, k));
-        self.ring(id, a, 5.0);
+        self.ring(id, a, rad);
         p.clicked
     }
 
@@ -682,32 +827,33 @@ impl<'a> Ui<'a> {
             let (w, h) = s.size();
             let (row, count) = (34.0, menu.items.len() as f32);
             let shown = count.min(((h - 24.0) / row).floor().max(1.0)).min(14.0);
-            let mh = shown * row + 8.0;
+            let pad = if t.sm.is_some() { 7.0 } else { 4.0 };
+            let mh = shown * row + 2.0 * pad;
             menu.top = (menu.top - i.wheel * 3.0).clamp(0.0, count - shown).round();
-            let y = (menu.at.y - 4.0 - (menu.sel as f32 - menu.top) * row).clamp(8.0, (h - mh - 8.0).max(8.0));
+            let y = (menu.at.y - pad - (menu.sel as f32 - menu.top) * row).clamp(8.0, (h - mh - 8.0).max(8.0));
             let mw = menu.at.w.max(160.0);
             let a = r(menu.at.x.min(w - mw - 8.0), y, mw, mh);
             let k = m.ease(menu.id ^ OPEN, 1.0, 110.0);
             for n in 1..=6 {
                 let d = n as f32 * 1.6;
                 let sh = r(a.x - d, a.y - d + 4.0, a.w + 2.0 * d, a.h + 2.0 * d);
-                s.fill(sh, 8.0 + d, Rgba(0.0, 0.0, 0.0, 0.035 * k));
+                s.fill(sh, t.rad(8.0, 18.0) + d, Rgba(0.0, 0.0, 0.0, 0.035 * k));
             }
-            s.fill(a, 8.0, t.raised);
-            s.stroke(a, 8.0, t.edge, 1.0);
+            s.fill(a, t.rad(8.0, 18.0), t.raised);
+            s.stroke(a, t.rad(8.0, 18.0), t.edge, 1.0);
             let mut pick = None;
             if count > shown {
                 let part = (mh - 12.0) / count;
                 s.fill(r(a.right() - 5.0, a.y + 6.0 + menu.top * part, 3.0, shown * part), 1.5, t.text.alpha(0.3));
             }
             for (n, it) in menu.items.iter().enumerate().skip(menu.top as usize).take(shown as usize) {
-                let b = r(a.x + 4.0, a.y + 4.0 + (n as f32 - menu.top) * row, a.w - 8.0, row);
+                let b = r(a.x + pad, a.y + pad + (n as f32 - menu.top) * row, a.w - 2.0 * pad, row);
                 let over = i.inside && b.has(i.x, i.y);
                 if over && !m.keyboard {
                     menu.hover = n;
                 }
                 if n == menu.hover {
-                    s.fill(b.inset(1.0), 5.0, t.hover);
+                    s.fill(b.inset(1.0), t.rad(5.0, 11.0), t.hover);
                 }
                 if n == menu.sel {
                     s.icon(glyph::CHECK, r(b.x + 6.0, b.y, 16.0, b.h), 12.0, t.accent_text);
@@ -760,10 +906,10 @@ impl<'a> Ui<'a> {
             let a = r(x, y, tw, th);
             for n in 1..=4 {
                 let d = n as f32 * 1.3;
-                s.fill(r(a.x - d, a.y - d + 2.0, a.w + 2.0 * d, a.h + 2.0 * d), 5.0 + d, Rgba(0.0, 0.0, 0.0, 0.04));
+                s.fill(r(a.x - d, a.y - d + 2.0, a.w + 2.0 * d, a.h + 2.0 * d), t.rad(5.0, 11.0) + d, Rgba(0.0, 0.0, 0.0, 0.04));
             }
-            s.fill(a, 5.0, t.raised);
-            s.stroke(a, 5.0, t.edge, 1.0);
+            s.fill(a, t.rad(5.0, 11.0), t.raised);
+            s.stroke(a, t.rad(5.0, 11.0), t.edge, 1.0);
             s.text(&text, r(a.x + 9.0, a.y + 5.0, a.w - 18.0, a.h - 10.0), CAPTION.wrap(), t.text);
         }
         if released {

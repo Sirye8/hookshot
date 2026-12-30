@@ -3,7 +3,7 @@ use crate::{
     app::{Ev, post},
     config::{self, *},
     gfx::*,
-    helper, history, store,
+    helper, history, smooth, store,
     theme::{ACCENTS, Theme},
     ui::*,
     upload, win,
@@ -67,6 +67,8 @@ pub struct Panel {
     pub update: Option<String>,
     pub taken: Vec<crate::hotkeys::Key>,
     helper: Option<helper::Status>,
+    /// Typefaces to pick from, listed once they are needed.
+    fonts: Vec<String>,
     helper_failed: Option<helper::Do>,
     helper_busy: bool,
     new_user: bool,
@@ -98,6 +100,7 @@ pub fn open(page: Page, new_user: bool) -> windows::core::Result<(HWND, Rc<RefCe
         update: None,
         taken: vec![],
         helper: None,
+        fonts: vec![],
         helper_failed: None,
         helper_busy: false,
         new_user,
@@ -157,7 +160,8 @@ impl<'u, 'a> Form<'u, 'a> {
         self.end_group();
         self.title = title.into();
     }
-    fn open_group(&mut self) {
+    /// `cards`: every row brings a background of its own in the smooth look.
+    fn open_group(&mut self, cards: bool) {
         if self.group.is_some() {
             return;
         }
@@ -166,14 +170,20 @@ impl<'u, 'a> Form<'u, 'a> {
             (_, true) => self.page.to_string(),
             _ => format!("{}  \u{203A}  {}", self.page, self.title),
         };
+        let smooth = self.ui.t.sm.is_some();
         if !title.is_empty() {
-            self.ui.s.text(&title, r(self.x, self.y, self.w, 20.0), STRONG, self.ui.t.text);
+            let at = r(self.x + if smooth { 4.0 } else { 0.0 }, self.y, self.w, 20.0);
+            self.ui.s.text(&title, at, STRONG, if smooth { self.ui.t.text2 } else { self.ui.t.text });
             self.y += 28.0;
         }
         let id = hash(&title) ^ (self.page.len() as u64) << 50 ^ self.x.to_bits() as u64;
         let a = r(self.x, self.y, self.w, self.ui.height(id));
-        self.ui.s.fill(a, 7.0, self.ui.t.panel);
-        self.ui.s.stroke(a, 7.0, self.ui.t.line, 1.0);
+        if !(cards && smooth) {
+            self.ui.s.fill(a, self.ui.t.rad(7.0, 16.0), self.ui.t.panel);
+            if !smooth {
+                self.ui.s.stroke(a, 7.0, self.ui.t.line, 1.0);
+            }
+        }
         (self.group, self.rows) = (Some((id, self.y)), 0);
     }
     /// Does the search want this row?
@@ -208,14 +218,19 @@ impl<'u, 'a> Form<'u, 'a> {
         if !self.wants(&format!("{title} {about} {}", help.as_deref().unwrap_or(""))) {
             return r(AWAY, AWAY, cw, 32.0);
         }
-        self.open_group();
-        self.divider();
+        self.open_group(true);
+        if self.ui.t.sm.is_none() {
+            self.divider();
+        }
         let tw = self.w - cw - 48.0;
         let tw = if help.is_some() { tw - 24.0 } else { tw };
         let (used, th) = self.ui.s.measure(title, BODY.wrap(), tw);
         let ah = if about.is_empty() { 0.0 } else { self.ui.s.measure(about, CAPTION.wrap(), tw).1 + 2.0 };
         let h = (th + ah + 24.0).max(52.0);
         let top = self.y + (h - th - ah) / 2.0;
+        if self.ui.t.sm.is_some() {
+            self.ui.s.fill(r(self.x, self.y, self.w, h), self.ui.t.rad(0.0, 14.0), self.ui.t.panel);
+        }
         self.ui.s.text(title, r(self.x + 16.0, top, tw, th), BODY.wrap(), self.ui.t.text);
         if ah > 0.0 {
             self.ui.s.text(about, r(self.x + 16.0, top + th + 2.0, tw, ah), CAPTION.wrap(), self.ui.t.text2);
@@ -229,7 +244,7 @@ impl<'u, 'a> Form<'u, 'a> {
             self.ui.tip(&format!("?{key}"), &help, mark, over);
         }
         let a = r(self.x + self.w - cw - 16.0, self.y + (h - 32.0) / 2.0, cw, 32.0);
-        self.y += h;
+        self.y += h + if self.ui.t.sm.is_some() { 6.0 } else { 0.0 };
         a
     }
     /// After a control: keep it in view if the keyboard moved there.
@@ -250,9 +265,10 @@ impl<'u, 'a> Form<'u, 'a> {
         ch
     }
     fn choice<T: Choice>(&mut self, title: &str, about: &str, v: &mut T) {
-        let (a, key) = (self.row(title, about, 210.0), self.key(title));
-        let mut n = v.index();
-        if self.ui.dropdown(&key, &T::labels(), &mut n, a) {
+        let (labels, mut n) = (T::labels(), v.index());
+        let wide = self.ui.segments_width(&labels);
+        let (a, key) = (self.row(title, about, wide.unwrap_or(210.0)), self.key(title));
+        if if wide.is_some() { self.ui.segments(&key, &labels, &mut n, a) } else { self.ui.dropdown(&key, &labels, &mut n, a) } {
             *v = T::ITEMS[n].0;
         }
         self.seen(&key, a);
@@ -271,8 +287,9 @@ impl<'u, 'a> Form<'u, 'a> {
     /// A colour typed as six digits. Only a complete one counts.
     fn hex(&mut self, title: &str, about: &str, v: &mut u32) {
         let (a, key) = (self.row(title, about, 160.0), self.key(title));
-        self.ui.s.fill(r(a.x, a.y, 32.0, 32.0), 5.0, Rgba::hex(*v));
-        self.ui.s.stroke(r(a.x, a.y, 32.0, 32.0), 5.0, self.ui.t.edge, 1.0);
+        let rad = self.ui.t.rad(5.0, 14.0);
+        self.ui.s.fill(r(a.x, a.y, 32.0, 32.0), rad, Rgba::hex(*v));
+        self.ui.s.stroke(r(a.x, a.y, 32.0, 32.0), rad, self.ui.t.edge, 1.0);
         let mut text = self.ui.draft(&key, &format!("{v:06X}"));
         if self.ui.field(&key, &mut text, "3B82C4", false, r(a.x + 40.0, a.y, a.w - 40.0, a.h)) {
             let n = text.trim_start_matches('#');
@@ -472,11 +489,17 @@ impl View for Panel {
         let t = self.theme;
         let (w, ht) = s.size();
         s.begin();
-        s.fill(r(0.0, 0.0, SIDE, ht), 0.0, t.backdrop(t.side));
+        if t.sm.is_some() {
+            t.cover(&s, r(0.0, 0.0, w, ht));
+        } else {
+            s.fill(r(0.0, 0.0, SIDE, ht), 0.0, t.backdrop(t.side));
+        }
         // Text needs a calm background, so the page itself lets less through.
         let page = t.backdrop(t.bg);
-        s.fill(r(SIDE, 0.0, w - SIDE, ht), 0.0, page.alpha(page.3.max(0.5 + page.3 / 2.0)));
-        if t.material == Material::Solid {
+        if t.sm.is_none() {
+            s.fill(r(SIDE, 0.0, w - SIDE, ht), 0.0, page.alpha(page.3.max(0.5 + page.3 / 2.0)));
+        }
+        if t.material == Material::Solid && t.sm.is_none() {
             s.fill(r(SIDE, 0.0, 1.0, ht), 0.0, t.line);
         }
 
@@ -587,7 +610,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "text_action", "text_breaks", "text_marks", "text_all", "text_on_select", "text_close", "ocr_lang", "translator",
             "translate_to", "translate_auto", "deepl_key", "cover", "cover_size",
         ],
-        Page::Look => &["theme", "accent_mode", "accent", "material", "opacity", "corners"],
+        Page::Look => &[
+            "smooth", "sm_follow", "sm_theme", "sm_glass", "sm_tint", "sm_shadows", "sm_corners", "sm_border", "sm_saving", "sm_accent",
+            "sm_color", "sm_font", "sm_anim", "sm_style", "sm_speed", "theme", "accent_mode", "accent", "material", "opacity", "corners",
+        ],
         Page::Service => &[
             "uploads", "service", "fallback", "retries", "domain", "long_links", "add_ext", "litter_time", "litter_long", "tmp_time",
             "catbox_hash", "catbox_album", "imgbb_key", "imgbb_link", "custom_url", "custom_field", "custom_extra", "custom_header", "custom_link", "custom_delete",
@@ -639,7 +665,7 @@ fn popup(f: &mut Form, c: &mut Config) {
         f.explain("Which screen the popup appears on when you have more than one.").choice("Show on", "", &mut c.monitor);
     }
     let v = percent(c.scale);
-    f.slider("Size", "", &mut c.scale, 0.8, 1.5, 0.05, v);
+    f.slider("Size", "", &mut c.scale, 0.7, 1.5, 0.05, v);
     f.toggle("Show size and file weight", "Such as 800 \u{D7} 600 and 120 KB.", &mut c.show_info);
     if f.button("Try it", "Shows the popup with a sample picture. Nothing is uploaded.", "Show popup", Kind::Normal) {
         post(Ev::Sample);
@@ -848,13 +874,19 @@ impl Panel {
     }
 
     fn look(&mut self, f: &mut Form, c: &mut Config) {
+        f.group("Smooth look");
+        f.explain("Glass, round shapes and springy motion after smooth, the open-source taskbar for Windows 11. It covers the popup, menus and every window. Your usual theme comes back when you turn this off.")
+            .toggle("Use the smooth look", "", &mut c.smooth);
+        if c.smooth {
+            return self.smooth_look(f, c);
+        }
         f.group("Theme");
         // Small previews say more than names.
         let (s, t) = (f.ui.s, *f.ui.t);
         let tile = ((f.w - 32.0 - 36.0) / 4.0).floor();
         let rows = ThemeId::ITEMS.len().div_ceil(4) as f32;
         if f.wants("Theme light dark oled black colours") {
-            f.open_group();
+            f.open_group(false);
             for (n, (id, name)) in ThemeId::ITEMS.iter().enumerate() {
                 let a = r(f.x + 16.0 + (n % 4) as f32 * (tile + 12.0), f.y + 16.0 + (n / 4) as f32 * 98.0, tile, 66.0);
                 let p = Theme::resolve(&Config { theme: *id, ..c.clone() }, None);
@@ -899,6 +931,58 @@ impl Panel {
             }
         }
         f.choice("Corners", "", &mut c.corners);
+    }
+
+    fn smooth_look(&mut self, f: &mut Form, c: &mut Config) {
+        if smooth::found() {
+            f.toggle("Match my smooth settings", "Uses what you set in smooth itself, and changes along with it. Hookshot only reads that file.", &mut c.sm_follow);
+            if c.sm_follow {
+                f.row("Everything else comes from smooth", "Turn this off to set colours, glass, corners and motion here.", 0.0);
+                return;
+            }
+        }
+        f.group("Colours");
+        f.choice("Theme", "", &mut c.sm_theme);
+        f.choice("Accent", "Automatic takes it from your wallpaper.", &mut c.sm_accent);
+        if c.sm_accent == SmAccent::Custom {
+            let a = f.row("Colour", "", 9.0 * 32.0);
+            for (n, (hex, name)) in smooth::ACCENTS.iter().enumerate() {
+                if f.ui.swatch(name, Rgba::hex(*hex), c.sm_color == *hex, r(a.x + n as f32 * 32.0, a.y, 32.0, 32.0)) {
+                    c.sm_color = *hex;
+                }
+            }
+            f.hex("Your own colour", "Six-digit hex, such as 7AA2F7.", &mut c.sm_color);
+        }
+        f.group("Glass");
+        f.explain("Live blurs whatever is behind. Wallpaper only shows your wallpaper and is easier on the battery. Solid has no glass at all.")
+            .choice("Background", "", &mut c.sm_glass);
+        if c.sm_glass != SmGlass::Solid {
+            let v = percent(c.sm_tint);
+            f.slider("Tint", "Higher is darker and easier to read.", &mut c.sm_tint, 0.3, 0.95, 0.01, v);
+        }
+        f.choice("Save power", "Uses the wallpaper instead of live glass, and calmer motion.", &mut c.sm_saving);
+        f.group("Shape");
+        let v = percent(c.sm_corners);
+        f.slider("Round corners", "", &mut c.sm_corners, 0.0, 1.0, 0.05, v);
+        let v = percent(c.sm_shadows);
+        f.slider("Shadows", "", &mut c.sm_shadows, 0.0, 1.0, 0.05, v);
+        f.choice("Border", "", &mut c.sm_border);
+        f.group("Text");
+        let (a, key) = (f.row("Typeface", "", 210.0), f.key("Typeface"));
+        if self.fonts.is_empty() {
+            self.fonts = std::iter::once("Like Windows".into()).chain(fonts()).collect();
+        }
+        let mut n = self.fonts.iter().position(|x| *x == c.sm_font).unwrap_or(0);
+        if f.ui.dropdown(&key, &self.fonts, &mut n, a) {
+            c.sm_font = if n == 0 { String::new() } else { self.fonts[n].clone() };
+        }
+        f.seen(&key, a);
+        f.group("Motion");
+        f.choice("Animations", "", &mut c.sm_anim);
+        if c.sm_anim != SmAnim::Off {
+            f.choice("Character", "", &mut c.sm_style);
+            f.choice("Speed", "", &mut c.sm_speed);
+        }
     }
 
     fn service(&mut self, f: &mut Form, c: &mut Config) {
@@ -1178,7 +1262,7 @@ impl Panel {
             return;
         }
         f.group("");
-        f.open_group();
+        f.open_group(false);
         for e in &list {
             const H: f32 = 72.0;
             f.divider();
@@ -1197,11 +1281,11 @@ impl Panel {
                 s.bitmap(&decode(&png, 256).ok()?.0).ok()
             });
             let pic = r(a.x + 12.0, a.y + 10.0, 76.0, 52.0);
-            s.fill(pic, 4.0, t.text.alpha(0.06));
+            s.fill(pic, t.rad(4.0, 10.0), t.text.alpha(0.06));
             if let Some(b) = b {
                 s.image(b, pic.inset(1.0).fit(e.w as f32, e.h as f32), 1.0);
             }
-            s.stroke(pic, 4.0, t.text.alpha(0.12), 1.0);
+            s.stroke(pic, t.rad(4.0, 10.0), t.text.alpha(0.12), 1.0);
             let timed = upload::can_delete(e.service, &e.delete);
             let tw = a.w - 104.0 - if timed { 174.0 } else { 136.0 };
             s.text(e.link.trim_start_matches("https://"), r(a.x + 104.0, a.y + 15.0, tw, 20.0), BODY, t.text);

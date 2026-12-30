@@ -773,7 +773,7 @@ impl View for Reader {
         let (mut mem, mut input) = (std::mem::take(&mut self.mem), std::mem::take(&mut self.input));
         let t = self.theme;
         s.begin();
-        s.fill(r(0.0, 0.0, w, ht), 0.0, t.backdrop(t.bg));
+        t.cover(&s, r(0.0, 0.0, w, ht));
         s.clip(view);
         let full = at.rect(r(0.0, 0.0, self.px.w as f32, self.px.h as f32));
         s.fill(grown(full, 1.0), 0.0, t.text.alpha(0.16));
@@ -842,9 +842,9 @@ impl View for Reader {
         if let Some((text, bad)) = banner {
             let tw = (s.measure(&text, BODY, 900.0).0 + 54.0).min(w - 24.0);
             let a = r((w - tw) / 2.0, view.bottom() - 52.0, tw, 40.0);
-            s.fill(r(a.x - 2.0, a.y, a.w + 4.0, a.h + 4.0), 11.0, Rgba(0.0, 0.0, 0.0, 0.12));
-            s.fill(a, 9.0, t.bg);
-            s.stroke(a, 9.0, t.edge, 1.0);
+            s.fill(r(a.x - 2.0, a.y, a.w + 4.0, a.h + 4.0), t.rad(9.0, 18.0) + 2.0, Rgba(0.0, 0.0, 0.0, 0.12));
+            s.fill(a, t.rad(9.0, 18.0), t.sm.map_or(t.bg, |x| x.solid));
+            s.stroke(a, t.rad(9.0, 18.0), t.edge, 1.0);
             if bad {
                 s.icon(glyph::WARN, r(a.x + 10.0, a.y, 22.0, a.h), 15.0, t.danger);
             } else {

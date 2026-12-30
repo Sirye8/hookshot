@@ -40,7 +40,14 @@ pub fn open(snip: &Snip) -> windows::core::Result<()> {
     let win = win::create(v, w!("Pinned snip"), ex, WS_POPUP, rect)?;
     let c = config::get();
     let solid = config::Config { material: config::Material::Solid, ..(*c).clone() };
-    win::dress(win, &Theme::resolve(&solid, None), c.corners, true);
+    // A picture needs no glass, only the frame Windows gives it.
+    let mut theme = Theme::resolve(&solid, None);
+    let corners = match theme.sm.take() {
+        Some(x) if x.round < 0.25 => config::Corners::Square,
+        Some(_) => config::Corners::Round,
+        None => c.corners,
+    };
+    win::dress(win, &theme, corners, true);
     unsafe {
         let _ = SetLayeredWindowAttributes(win, COLORREF(0), 255, LWA_ALPHA);
         let _ = ShowWindow(win, SW_SHOW);
