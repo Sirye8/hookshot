@@ -5,7 +5,7 @@ use crate::{
     config::{self, Choice, Config, Expire, Service, TextAction, TrayClick},
     editor::{self, Out, Why},
     flyout::{self, item, line},
-    gfx,
+    gfx, helper,
     history::{self, Entry},
     hotkeys::{self, Key, Keys},
     meta, ocr, panel,
@@ -105,6 +105,9 @@ pub enum Ev {
     Panel(Page),
     PanelClosed,
     NewSnip,
+    /// Look at the PrtSc helper, after changing it if asked, and tell the settings window.
+    Helper(Option<helper::Do>),
+    HelperIs(helper::Status, Option<helper::Do>),
     UploadFile(PathBuf),
     UploadClipboard,
     PickFile,
@@ -145,7 +148,7 @@ pub fn test_copy() -> bool {
 pub fn lock_name() -> PCWSTR {
     if test_copy() { w!("Local\\Hookshot.Test") } else { w!("Local\\Hookshot.Running") }
 }
-fn class() -> PCWSTR {
+pub fn class() -> PCWSTR {
     if test_copy() { w!("HookshotTest") } else { w!("HookshotMain") }
 }
 const T_CLIP: usize = 1;
@@ -346,6 +349,12 @@ extern "system" fn main_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 LRESULT(0)
             }
+            helper::PRESSED => {
+                if APP.with_borrow(|a| a.keys.away) {
+                    sys::new_snip();
+                }
+                LRESULT(0)
+            }
             WM_TRAY => {
                 match l.0 as u32 & 0xFFFF {
                     WM_CONTEXTMENU => tray_menu(),
@@ -407,6 +416,10 @@ fn captured() {
     // Win+PrtSc has no telltale owner, but it always saves a file at the same moment.
     let wanted = if snipping { c.snips } else { c.winprtsc && sys::recent_screenshot(Duration::from_secs(2)).is_some() };
     let (paused, front) = APP.with_borrow(|a| (a.paused, a.front.clone()));
+    // We couldn't have PrtSc, so Windows copied the whole screen. That still tells us it was pressed.
+    if !snipping && !wanted && !paused && now.owner.is_empty() && APP.with_borrow(|a| a.keys.away) && clip::is_whole_desktop() {
+        return sys::new_snip();
+    }
     if !now.has_image || !wanted || paused {
         return;
     }
@@ -1388,6 +1401,15 @@ fn handle(e: Ev) {
             }
         }
         Ev::Snipped(png, seq, front, edited) => snipped(png, seq, front, edited),
+        Ev::Helper(what) => sys::aside(move || {
+            let failed = what.filter(|w| !helper::go(*w));
+            post(Ev::HelperIs(helper::status(), failed));
+        }),
+        Ev::HelperIs(now, failed) => {
+            if let Some((h, p)) = APP.with_borrow(|a| a.panel.clone()) {
+                p.borrow_mut().helper_is(h, now, failed);
+            }
+        }
         Ev::Closed(h) => {
             let ids: Vec<u64> = APP.with_borrow_mut(|a| {
                 a.popups.retain(|p| p.0.0 as isize != h);

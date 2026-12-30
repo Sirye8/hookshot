@@ -9,6 +9,7 @@ mod editor;
 mod flyout;
 mod gfx;
 mod history;
+mod helper;
 mod hotkeys;
 mod marks;
 mod meta;
@@ -49,8 +50,12 @@ pub fn log(msg: &str) {
 }
 
 fn main() {
-    std::panic::set_hook(Box::new(|p| log(&format!("crashed: {p}"))));
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // First, because it may run as administrator and must not go near the user's files.
+    if helper::wanted(&args) {
+        return;
+    }
+    std::panic::set_hook(Box::new(|p| log(&format!("crashed: {p}"))));
     if args.first().is_some_and(|a| a == "--uninstall") {
         return setup::uninstall(&args);
     }

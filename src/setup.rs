@@ -70,6 +70,9 @@ fn register(to: &Path, kb: u32) {
 fn restore(c: &Config) {
     if !test() {
         sys::restore(c);
+        if crate::helper::installed() {
+            crate::helper::go(crate::helper::Do::Remove);
+        }
     }
 }
 fn same(a: &Path, b: &Path) -> bool {

@@ -3,7 +3,7 @@ use crate::{
     app::{Ev, post},
     config::{self, *},
     gfx::*,
-    history, store,
+    helper, history, store,
     theme::{ACCENTS, Theme},
     ui::*,
     upload, win,
@@ -66,6 +66,9 @@ pub struct Panel {
     pub notice: String,
     pub update: Option<String>,
     pub taken: Vec<crate::hotkeys::Key>,
+    helper: Option<helper::Status>,
+    helper_failed: Option<helper::Do>,
+    helper_busy: bool,
     new_user: bool,
     find: String,
     langs: Vec<(String, String)>,
@@ -94,6 +97,9 @@ pub fn open(page: Page, new_user: bool) -> windows::core::Result<(HWND, Rc<RefCe
         notice: String::new(),
         update: None,
         taken: vec![],
+        helper: None,
+        helper_failed: None,
+        helper_busy: false,
         new_user,
         find: String::new(),
         langs: crate::ocr::languages(),
@@ -114,6 +120,7 @@ pub fn open(page: Page, new_user: bool) -> windows::core::Result<(HWND, Rc<RefCe
         let _ = SetForegroundWindow(hwnd);
     }
     win::redraw(hwnd);
+    post(Ev::Helper(None));
     Ok((hwnd, p))
 }
 
@@ -286,6 +293,80 @@ impl<'u, 'a> Form<'u, 'a> {
 }
 
 impl Panel {
+    fn capture(&mut self, f: &mut Form, c: &mut Config) {
+        f.group("Snips");
+        f.toggle("Catch Snipping Tool snips", "Win + Shift + S, PrtSc and the Snipping Tool app.", &mut c.snips);
+        f.toggle("Catch full-screen screenshots", "Win + PrtSc.", &mut c.winprtsc);
+        f.toggle("Offer edited snips again", "When you draw on a snip in Snipping Tool, the popup switches to the new version.", &mut c.edits);
+        f.toggle(
+            "Paste as a file too",
+            "Snips paste as a picture in chats and as a file in folders. Works even when uploading is off.",
+            &mut c.paste_file,
+        );
+        let v = if c.min_size < 1.0 { "Off".into() } else { format!("{:.0} px", c.min_size) };
+        f.slider("Ignore tiny snips", "No popup when the shorter side is below this. They still get copied.", &mut c.min_size, 0.0, 200.0, 10.0, v);
+        f.group("Snipping Tool's notification");
+        f.toggle(
+            "Use Hookshot instead",
+            "Turns off Snipping Tool's own notification in Windows, so only Hookshot's popup shows. Turning this off, or uninstalling Hookshot, brings it back.",
+            &mut c.mute_native,
+        );
+        f.group("PrtSc key");
+        f.toggle(
+            "Open the snipping overlay with PrtSc",
+            "Does the same as Win + Shift + S, including in older programs and ones run as administrator.",
+            &mut c.prtsc,
+        );
+        if c.prtsc {
+            f.toggle("Leave it alone in fullscreen apps", "Games and fullscreen video get the key instead.", &mut c.prtsc_skip_fullscreen);
+        }
+        f.group("PrtSc over administrator programs");
+        self.helper_rows(f);
+    }
+    /// Windows hides key presses there from normal programs, so a small helper can listen instead.
+    fn helper_rows(&mut self, f: &mut Form) {
+        use helper::{Do, Status::*};
+        let about = match (self.helper, self.helper_failed) {
+            (None, _) => "Looking\u{2026}",
+            (_, Some(Do::Install)) => "It wasn't installed. Windows needs your permission for that.",
+            (_, Some(Do::Remove)) => "It wasn't removed. Windows needs your permission for that.",
+            (_, Some(Do::Restart)) => "It didn't start. Installing it again usually helps.",
+            (Some(Missing), _) => "Not installed. PrtSc may do nothing in Task Manager and similar programs. Win + Shift + S always works.",
+            (Some(NoAdmin), _) => "Needs a Windows account that is an administrator. Win + Shift + S works without it.",
+            (Some(Running), _) => "Running. PrtSc works over administrator programs too.",
+            (Some(Stopped), _) => "Installed, but not running.",
+            (Some(Old), _) => "Works, but comes from another version of Hookshot.",
+        };
+        f.explain("A tiny copy of Hookshot in Program Files that runs as administrator. It only listens for PrtSc while such a program is in front, and only tells Hookshot that it was pressed. Windows asks for permission once.");
+        let busy = self.helper_busy;
+        let label = match self.helper {
+            _ if busy => "Working\u{2026}",
+            Some(Running) => "Restart",
+            Some(Stopped) => "Start",
+            Some(Old) => "Update",
+            Some(Missing) => "Install",
+            _ => "Check again",
+        };
+        let mut go = None;
+        if f.button("PrtSc helper", about, label, Kind::Normal) && !busy {
+            go = Some(match self.helper {
+                Some(Running | Stopped) => Some(Do::Restart),
+                Some(Old | Missing) => Some(Do::Install),
+                _ => None,
+            });
+        }
+        if matches!(self.helper, Some(Running | Stopped | Old)) && f.button("Remove the helper", "", "Remove", Kind::Danger) && !busy {
+            go = Some(Some(Do::Remove));
+        }
+        if let Some(what) = go {
+            self.helper_busy = true;
+            post(Ev::Helper(what));
+        }
+    }
+    pub fn helper_is(&mut self, h: HWND, now: helper::Status, failed: Option<helper::Do>) {
+        (self.helper, self.helper_failed, self.helper_busy) = (Some(now), failed, false);
+        win::redraw(h);
+    }
     pub fn go(&mut self, h: HWND, p: Page) {
         if self.page != p {
             self.page = p;
@@ -305,7 +386,7 @@ impl Panel {
     fn show(&mut self, p: Page, f: &mut Form, c: &mut Config) {
         match p {
             Page::Uploads => self.uploads(f, c),
-            Page::Capture => capture(f, c),
+            Page::Capture => self.capture(f, c),
             Page::Popup => popup(f, c),
             Page::Editor => editor(f, c),
             Page::Files => files(f, c),
@@ -540,35 +621,6 @@ fn percent(v: f32) -> String {
 }
 fn seconds(v: f32) -> String {
     format!("{v:.0} s")
-}
-
-fn capture(f: &mut Form, c: &mut Config) {
-    f.group("Snips");
-    f.toggle("Catch Snipping Tool snips", "Win + Shift + S, PrtSc and the Snipping Tool app.", &mut c.snips);
-    f.toggle("Catch full-screen screenshots", "Win + PrtSc.", &mut c.winprtsc);
-    f.toggle("Offer edited snips again", "When you draw on a snip in Snipping Tool, the popup switches to the new version.", &mut c.edits);
-    f.toggle(
-        "Paste as a file too",
-        "Snips paste as a picture in chats and as a file in folders. Works even when uploading is off.",
-        &mut c.paste_file,
-    );
-    let v = if c.min_size < 1.0 { "Off".into() } else { format!("{:.0} px", c.min_size) };
-    f.slider("Ignore tiny snips", "No popup when the shorter side is below this. They still get copied.", &mut c.min_size, 0.0, 200.0, 10.0, v);
-    f.group("Snipping Tool's notification");
-    f.toggle(
-        "Use Hookshot instead",
-        "Turns off Snipping Tool's own notification in Windows, so only Hookshot's popup shows. Turning this off, or uninstalling Hookshot, brings it back.",
-        &mut c.mute_native,
-    );
-    f.group("PrtSc key");
-    f.toggle(
-        "Open the snipping overlay with PrtSc",
-        "Does the same as Win + Shift + S, including in older programs and ones run as administrator.",
-        &mut c.prtsc,
-    );
-    if c.prtsc {
-        f.toggle("Leave it alone in fullscreen apps", "Games and fullscreen video get the key instead.", &mut c.prtsc_skip_fullscreen);
-    }
 }
 
 fn popup(f: &mut Form, c: &mut Config) {

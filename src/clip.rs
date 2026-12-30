@@ -3,6 +3,7 @@ use crate::{app::main_hwnd, gfx, gfx::Pixels, sys};
 use std::path::Path;
 use windows::Win32::{
     Foundation::*,
+    Graphics::Gdi::{BITMAP, GetObjectW, HGDIOBJ},
     System::{DataExchange::*, Memory::*, Ole::*},
     UI::{Shell::DROPFILES, WindowsAndMessaging::*},
 };
@@ -99,6 +100,18 @@ pub fn landed() -> Landed {
             front: exe,
             has_image,
         }
+    }
+}
+
+/// Is the picture on the clipboard as big as all screens together, like the one PrtSc makes?
+pub fn is_whole_desktop() -> bool {
+    unsafe {
+        let Some(_c) = Open::new() else { return false };
+        let Ok(b) = GetClipboardData(CF_BITMAP.0 as u32) else { return false };
+        let mut i = BITMAP::default();
+        GetObjectW(HGDIOBJ(b.0), size_of::<BITMAP>() as i32, Some(&mut i as *mut _ as _)) != 0
+            && i.bmWidth == GetSystemMetrics(SM_CXVIRTUALSCREEN)
+            && i.bmHeight == GetSystemMetrics(SM_CYVIRTUALSCREEN)
     }
 }
 

@@ -2,6 +2,7 @@
 use crate::{
     app::main_hwnd,
     config::{Config, Hotkey},
+    helper,
     sys,
 };
 use windows::Win32::UI::{
@@ -80,6 +81,8 @@ pub struct Keys {
     on: [Option<Hotkey>; ALL.len()],
     /// Shortcuts another program already holds.
     pub taken: Vec<Key>,
+    /// PrtSc is with Windows or our helper, because a program with more rights is in front.
+    pub away: bool,
 }
 
 impl Keys {
@@ -111,8 +114,11 @@ impl Keys {
     pub fn sync(&mut self, c: &Config, paused: bool) {
         let set = |h: Hotkey| (h.vk != 0).then_some(h);
         let snap = Hotkey { mods: 0, vk: VK_SNAPSHOT.0 as u32 };
-        let prtsc = c.prtsc && !paused && !steps_aside(c);
+        let mut prtsc = c.prtsc && !paused && !steps_aside(c);
+        self.away = prtsc && sys::outranks_us(unsafe { GetForegroundWindow() });
+        prtsc &= !self.away;
         self.put(Key::PrtSc, prtsc.then_some(snap));
+        helper::want(self.away);
         self.put(Key::Upload, set(c.key_upload));
         self.put(Key::Dismiss, set(c.key_dismiss));
         self.put(Key::Pause, set(c.key_pause));

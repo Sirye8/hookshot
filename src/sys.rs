@@ -9,7 +9,7 @@ use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     Media::Audio::*,
-    Security::Cryptography::*,
+    Security::{Authorization::ConvertSidToStringSidW, Cryptography::*, *},
     System::{Com::*, Registry::*, Threading::*},
     UI::{Shell::*, WindowsAndMessaging::*},
 };
@@ -54,6 +54,60 @@ pub fn running_apps() -> Vec<String> {
     v
 }
 
+/// Reads something from a process's access token.
+fn token_info(process: HANDLE, what: TOKEN_INFORMATION_CLASS) -> Option<Vec<u64>> {
+    unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(process, TOKEN_QUERY, &mut t).ok()?;
+        // Eight bytes each, so that the structures inside are aligned.
+        let (mut b, mut n) = (vec![0u64; 32], 0);
+        let ok = GetTokenInformation(t, what, Some(b.as_mut_ptr() as _), 256, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        ok.then_some(b)
+    }
+}
+fn integrity(process: HANDLE) -> Option<u32> {
+    let b = token_info(process, TokenIntegrityLevel)?;
+    unsafe {
+        let sid = (*(b.as_ptr() as *const TOKEN_MANDATORY_LABEL)).Label.Sid;
+        Some(*GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) as u32 - 1))
+    }
+}
+/// Does this window belong to a program with more rights than we have? Windows keeps its keys from us.
+pub fn outranks_us(h: HWND) -> bool {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(p) => {
+                let theirs = integrity(p);
+                let _ = CloseHandle(p);
+                theirs.is_none_or(|t| integrity(GetCurrentProcess()).is_some_and(|m| t > m))
+            }
+            Err(e) => e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+        }
+    }
+}
+/// Can this account run something as administrator without somebody else's password?
+pub fn can_elevate() -> bool {
+    let kind = token_info(unsafe { GetCurrentProcess() }, TokenElevationType).map(|b| b[0] as i32);
+    kind.is_some_and(|k| k != TokenElevationTypeDefault.0)
+}
+/// The account we run as, such as S-1-5-21-...
+pub fn user_sid() -> Option<String> {
+    let b = token_info(unsafe { GetCurrentProcess() }, TokenUser)?;
+    unsafe {
+        let mut s = PWSTR::null();
+        ConvertSidToStringSidW((*(b.as_ptr() as *const TOKEN_USER)).User.Sid, &mut s).ok()?;
+        let out = s.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(s.0 as _)));
+        out
+    }
+}
+
 /// Does this window reach every edge of its monitor?
 pub fn covers_screen(h: HWND) -> bool {
     unsafe {
@@ -80,9 +134,11 @@ pub fn is_fullscreen(h: HWND) -> bool {
         if desktop.contains(&String::from_utf16_lossy(&class[..n]).as_str()) {
             return false;
         }
-        // A maximised window has a caption and stops at the taskbar; a fullscreen one has neither.
-        let style = GetWindowLongW(h, GWL_STYLE) as u32;
-        style & WS_CAPTION.0 != WS_CAPTION.0 && covers_screen(h)
+        // Programs that draw their own title bar have no caption either, and without a taskbar a maximised
+        // window covers the screen as well. Those can still be resized, and a fullscreen one can't.
+        let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+        let maximised = style.contains(WS_MAXIMIZE) && (style.contains(WS_THICKFRAME) || style.contains(WS_MAXIMIZEBOX));
+        !style.contains(WS_CAPTION) && !maximised && covers_screen(h)
     }
 }
 
@@ -471,8 +527,12 @@ pub fn add_language(tag: &str) -> bool {
     let args = format!(
         "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"$c = Get-WindowsCapability -Online -Name 'Language.OCR~~~{tag}~*'; if (-not $c) {{ exit 2 }}; $c | Add-WindowsCapability -Online -ErrorAction Stop\""
     );
+    elevate(&exe, &args)
+}
+/// Run a program as administrator, after Windows asked for permission, and wait for it. True if it worked.
+pub fn elevate(exe: &Path, args: &str) -> bool {
     unsafe {
-        let (file, args) = (HSTRING::from(exe.as_path()), HSTRING::from(args));
+        let (file, args) = (HSTRING::from(exe), HSTRING::from(args));
         let mut i = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS,
