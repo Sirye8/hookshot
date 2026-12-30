@@ -8,6 +8,7 @@ use crate::{
     app,
     config::{Config, Material, SmAccent, SmAnim, SmBorder, SmGlass, SmSaving, SmSpeed, SmStyle, SmTheme},
     gfx::{self, Pixels, R, Rgba, Surface, r},
+    motion::Spring,
     sys, theme,
     theme::Theme,
     win,
@@ -44,6 +45,20 @@ pub struct Smooth {
     pub springy: bool,
     /// No movement at all.
     pub still: bool,
+    /// Long lines pass by.
+    pub marquee: bool,
+    /// How much icons grow under the pointer; 1 when they don't.
+    pub growth: f32,
+    pub hop: bool,
+    pub edge_glow: bool,
+    pub flight: bool,
+    pub react: bool,
+}
+impl Smooth {
+    /// The spring for this character: a calm one never swings past.
+    pub fn on(&self, (w, z): Spring) -> Spring {
+        (w, if self.springy { z } else { 1.0 })
+    }
 }
 
 /// The colours smooth offers.
@@ -83,6 +98,16 @@ fn follow(c: &mut Config, toml: &str) {
             None => v.split('#').next().unwrap_or("").trim(),
         };
         let percent = |old: f32| v.parse::<f32>().map_or(old, |p| p / 100.0);
+        if section == "bar" {
+            let yes = v == "true";
+            match k.trim() {
+                "magnify" => c.sm_magnify = yes,
+                "growth" => c.sm_growth = v.parse().unwrap_or(c.sm_growth),
+                "hop" => c.sm_hop = yes,
+                "edge_glow" => c.sm_edge_glow = yes,
+                _ => {}
+            }
+        }
         if section != "look" {
             continue;
         }
@@ -116,6 +141,8 @@ fn follow(c: &mut Config, toml: &str) {
             ("speed", "relaxed") => c.sm_speed = SmSpeed::Relaxed,
             ("speed", "snappy") => c.sm_speed = SmSpeed::Snappy,
             ("speed", _) => c.sm_speed = SmSpeed::Normal,
+            ("marquee", _) => c.sm_marquee = v == "true",
+            ("album_colour", _) => c.sm_album = v == "true",
             _ => {}
         }
     }
@@ -169,7 +196,8 @@ fn readable(c: Rgba) -> Rgba {
     (0..16).fold(c, |c, _| if c.contrast(back) >= 5.0 { c } else { c.mix(Rgba::hex(0xFFFFFF), 0.08) })
 }
 
-pub fn theme(c: &Config) -> Theme {
+/// `snip`: the colour of the picture the window is about, if there is one.
+pub fn theme(c: &Config, snip: Option<Rgba>) -> Theme {
     let c = options(c);
     gfx::use_font(&c.sm_font);
     let dark = match c.sm_theme {
@@ -179,6 +207,7 @@ pub fn theme(c: &Config) -> Theme {
     };
     let (white, black, ink) = (Rgba::hex(0xFFFFFF), Rgba::hex(0), Rgba::hex(0x101014));
     let mut accent = readable(match c.sm_accent {
+        _ if c.sm_album && snip.is_some() => snip.unwrap_or_default(),
         SmAccent::Wallpaper => wallpaper_accent().unwrap_or(Rgba::hex(0x7AA2F7)),
         SmAccent::Windows => theme::windows_accent(),
         SmAccent::Custom => Rgba::hex(c.sm_color),
@@ -207,6 +236,12 @@ pub fn theme(c: &Config) -> Theme {
         SmBorder::Clear => (b(0.30), b(0.18)),
     };
     let calm = saving(&c);
+    let springy = c.sm_style == SmStyle::Springy && !calm;
+    let still = match c.sm_anim {
+        SmAnim::Windows => !win::animations_on(),
+        SmAnim::On => false,
+        SmAnim::Off => true,
+    };
     let glass = match c.sm_glass {
         _ if !theme::windows_transparency() => SmGlass::Solid,
         SmGlass::Live if calm => SmGlass::Wallpaper,
@@ -256,13 +291,17 @@ pub fn theme(c: &Config) -> Theme {
                 SmSpeed::Normal => 1.0,
                 SmSpeed::Snappy => 1.4,
             },
-            springy: c.sm_style == SmStyle::Springy && !calm,
-            still: match c.sm_anim {
-                SmAnim::Windows => !win::animations_on(),
-                SmAnim::On => false,
-                SmAnim::Off => true,
-            },
+            springy,
+            still,
+            marquee: c.sm_marquee && !still && !calm,
+            growth: if c.sm_magnify && !still { c.sm_growth } else { 1.0 },
+            hop: c.sm_hop && springy && !still,
+            edge_glow: c.sm_edge_glow && !still,
+            flight: c.sm_flight && springy && !still,
+            react: c.sm_react && !still,
         }),
+        k: 1.0,
+        shut: 0.0, still,
     }
 }
 
@@ -398,8 +437,12 @@ fn accent_of(p: &Pixels) -> Option<Rgba> {
 /// The glass of a borderless window: everything between what is behind it and its contents.
 pub fn glass(s: &Surface, t: &Theme, h: HWND, a: R, rad: f32) {
     let Some(x) = &t.sm else { return s.fill(a, 0.0, t.backdrop(t.bg)) };
+    if t.k < 1.0 {
+        s.fill(a, rad, t.bg.alpha(t.shut.max(t.opacity * (1.0 - t.k))));
+    }
     let behind = match x.glass {
         SmGlass::Live => s.is_glass(),
+        SmGlass::Wallpaper if t.k < 0.5 => false,
         SmGlass::Wallpaper => s.wallpaper(a, rad, |first| {
             let mut b = RECT::default();
             unsafe { GetWindowRect(h, &mut b) }.ok()?;
@@ -413,14 +456,14 @@ pub fn glass(s: &Surface, t: &Theme, h: HWND, a: R, rad: f32) {
         SmGlass::Solid => false,
     };
     if !behind {
-        s.fill(a, rad, x.solid);
+        s.fill(a, rad, x.solid.fade(t.k));
     }
-    s.pour(a, rad, x.tint.0, x.tint.1);
+    s.pour(a, rad, x.tint.0.fade(t.k), x.tint.1.fade(t.k));
 }
 /// The bright edge along the top of the glass. Goes on last.
 pub fn rim(s: &Surface, t: &Theme, a: R, rad: f32) {
     if let Some(x) = &t.sm {
-        s.edge(a, rad, x.rim.0, x.rim.1, 1.0 / s.scale);
+        s.edge(a, rad, x.rim.0.fade(t.k), x.rim.1.fade(t.k), 1.0 / s.scale);
     }
 }
 
@@ -442,6 +485,14 @@ pub struct Shadow {
     shown: Option<(i32, i32, u8)>,
 }
 impl Shadow {
+    /// Back to right behind `over`.
+    pub fn tuck(&self, over: HWND) {
+        if !self.h.is_invalid() {
+            unsafe {
+                let _ = SetWindowPos(self.h, Some(over), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
     /// Keep it behind `over`, whose rectangle is `at` in pixels.
     #[allow(clippy::too_many_arguments)]
     pub fn follow(&mut self, over: HWND, t: &Theme, at: (i32, i32, i32, i32), k: f32, rad: f32, opacity: f32, hidden: bool) {
@@ -551,7 +602,9 @@ mod tests {
         assert!(c.sm_theme == SmTheme::Dark && c.sm_glass == SmGlass::Wallpaper && c.sm_speed == SmSpeed::Snappy && c.sm_style == SmStyle::Calm);
         assert_eq!((c.sm_tint, c.sm_shadows, c.sm_accent, c.sm_color), (0.8, 0.4, SmAccent::Custom, 0xA78BFA));
         follow(&mut c, "[look]\naccent = \"\"\ntint = oops");
-        assert!(c.sm_accent == SmAccent::Wallpaper && c.sm_tint == 0.8);
+        assert!(c.sm_accent == SmAccent::Wallpaper && c.sm_tint == 0.8 && c.sm_marquee && c.sm_hop);
+        follow(&mut c, "[look]\nmarquee = false\nalbum_colour = false\n[bar]\nmagnify = false # no\ngrowth = 1.65\nhop = false\nedge_glow = false\n[music]\nmarquee = true");
+        assert!(!c.sm_marquee && !c.sm_album && !c.sm_magnify && !c.sm_hop && !c.sm_edge_glow && c.sm_growth == 1.65);
     }
     #[test]
     fn colours_survive_hsl_and_stay_readable() {
@@ -561,7 +614,7 @@ mod tests {
             assert_eq!(from_hsl(h, s, l).to_hex(), hex);
             for m in [SmTheme::Dark, SmTheme::Light] {
                 let c = Config { smooth: true, sm_follow: false, sm_theme: m, sm_accent: SmAccent::Custom, sm_color: hex, ..Default::default() };
-                let t = theme(&c);
+                let t = theme(&c, None);
                 assert!(t.text.contrast(t.bg) >= 7.0 && t.accent.contrast(t.on_accent) >= 4.5 && t.accent_text.contrast(t.bg) >= 4.5, "{hex:06X}");
             }
         }

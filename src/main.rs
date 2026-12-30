@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Hookshot sits next to the Windows Snipping Tool and offers to upload each snip.
 
+mod afloat;
 mod app;
 mod canvas;
 mod clip;
@@ -14,6 +15,7 @@ mod history;
 mod hotkeys;
 mod marks;
 mod meta;
+mod motion;
 mod net;
 mod ocr;
 mod panel;

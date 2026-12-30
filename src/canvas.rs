@@ -1,5 +1,6 @@
 //! Zooming and panning a picture, shared by the editor and the text preview.
 use crate::gfx::{R, r};
+use std::time::Instant;
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
@@ -12,6 +13,15 @@ pub struct Canvas {
     /// Picture point in the middle of the view.
     mid: (f32, f32),
     pub at: Place,
+    /// Where it's going, and what that was worked out for.
+    goal: Place,
+    made: (R, f32, f32),
+    last: Option<Instant>,
+    /// The picture is held, so it follows at once.
+    hand: bool,
+    carried: bool,
+    pub still: bool,
+    pub moving: bool,
     drag: Option<(f32, f32)>,
     /// The plain wheel zooms instead of moving the picture.
     pub wheel_zooms: bool,
@@ -62,7 +72,31 @@ impl Canvas {
         let (cx, cy) = area.mid();
         // Whole pixels keep an unscaled picture sharp.
         let snap = |v: f32| (v / one).round() * one;
-        self.at = Place { k, x: snap(cx - self.mid.0 * k), y: snap(cy - self.mid.1 * k) };
+        self.goal = Place { k, x: snap(cx - self.mid.0 * k), y: snap(cy - self.mid.1 * k) };
+        let dt = self.last.replace(Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32()).min(0.034);
+        let (old, now) = (self.made, (area, w, h));
+        self.made = now;
+        let held = std::mem::take(&mut self.hand);
+        if self.still || held || old.0 != area {
+            (self.at, self.moving, self.carried) = (self.goal, false, false);
+            return;
+        }
+        if old != now && !std::mem::take(&mut self.carried) {
+            // Another picture starts around the middle of the one before.
+            let k = self.at.k;
+            self.at.x += (old.1 - w) * k / 2.0;
+            self.at.y += (old.2 - h) * k / 2.0;
+        }
+        // All three at the same rate, so the point under the cursor stays put on the way as well.
+        let (e, a, g) = (1.0 - (-dt * 20.0).exp(), self.at, self.goal);
+        let near = (a.k - g.k).abs() * w.max(h) < 0.5 && (a.x - g.x).abs() < 0.5 && (a.y - g.y).abs() < 0.5;
+        self.moving = !near;
+        self.at = if near { g } else { Place { k: a.k + (g.k - a.k) * e, x: a.x + (g.x - a.x) * e, y: a.y + (g.y - a.y) * e } };
+    }
+    /// The next picture is a part of this one, and starts out where that part is.
+    pub fn carry(&mut self, from: (f32, f32)) {
+        (self.at.x, self.at.y) = self.at.to_view(from);
+        self.carried = true;
     }
     pub fn fit(&mut self) {
         self.zoom = None;
@@ -74,8 +108,8 @@ impl Canvas {
         self.zoom.is_none()
     }
     fn zoom_at(&mut self, p: (f32, f32), by: f32) {
-        let under = self.at.to_pic(p);
-        let k = self.at.k * by;
+        let under = self.goal.to_pic(p);
+        let k = self.goal.k * by;
         self.zoom = Some(k);
         // The point under the cursor stays put.
         let keep = 1.0 - 1.0 / by;
@@ -85,10 +119,14 @@ impl Canvas {
         self.zoom_at(mid, by);
     }
     pub fn pan(&mut self, dx: f32, dy: f32) {
+        self.shift(dx, dy);
+        self.hand = true;
+    }
+    fn shift(&mut self, dx: f32, dy: f32) {
         if self.zoom.is_none() {
-            self.zoom = Some(self.at.k);
+            self.zoom = Some(self.goal.k);
         }
-        self.mid = (self.mid.0 - dx / self.at.k, self.mid.1 - dy / self.at.k);
+        self.mid = (self.mid.0 - dx / self.goal.k, self.mid.1 - dy / self.goal.k);
     }
     /// Wheel, Ctrl+wheel and middle-button dragging. `pos` is the mouse in view units.
     pub fn message(&mut self, m: u32, w: WPARAM, l: LPARAM, scale: f32, pos: (f32, f32)) -> bool {
@@ -97,13 +135,13 @@ impl Canvas {
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                 let d = ((w.0 >> 16) as i16) as f32 / 120.0;
                 if m == WM_MOUSEHWHEEL {
-                    self.pan(-d * 60.0, 0.0);
+                    self.shift(-d * 60.0, 0.0);
                 } else if (w.0 & 0x0008 != 0) != self.wheel_zooms {
                     self.zoom_at(pos, 1.2f32.powf(d));
                 } else if w.0 & 0x0004 != 0 {
-                    self.pan(d * 60.0, 0.0);
+                    self.shift(d * 60.0, 0.0);
                 } else {
-                    self.pan(0.0, d * 60.0);
+                    self.shift(0.0, d * 60.0);
                 }
                 true
             }
@@ -135,7 +173,7 @@ mod tests {
     use super::*;
     #[test]
     fn zooming_keeps_the_point_under_the_cursor() {
-        let mut c = Canvas::default();
+        let mut c = Canvas { still: true, ..Default::default() };
         let area = r(0.0, 0.0, 800.0, 600.0);
         c.layout(area, 4000.0, 3000.0, 1.0);
         assert!((c.at.k - 0.2).abs() < 1e-4 && c.fitted());

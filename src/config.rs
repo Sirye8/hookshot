@@ -333,6 +333,14 @@ pub struct Config {
     pub sm_anim: SmAnim,
     pub sm_style: SmStyle,
     pub sm_speed: SmSpeed,
+    pub sm_marquee: bool,
+    pub sm_album: bool,
+    pub sm_magnify: bool,
+    pub sm_growth: f32,
+    pub sm_hop: bool,
+    pub sm_edge_glow: bool,
+    pub sm_flight: bool,
+    pub sm_react: bool,
     pub theme: ThemeId,
     pub accent_mode: AccentMode,
     pub accent: u32,
@@ -424,6 +432,7 @@ impl Default for Config {
             smooth: false, sm_follow: true, sm_theme: SmTheme::Windows, sm_glass: SmGlass::Live, sm_tint: 0.62, sm_shadows: 1.0,
             sm_corners: 1.0, sm_border: SmBorder::Normal, sm_saving: SmSaving::Windows, sm_accent: SmAccent::Wallpaper,
             sm_color: 0x7AA2F7, sm_font: String::new(), sm_anim: SmAnim::Windows, sm_style: SmStyle::Springy, sm_speed: SmSpeed::Normal,
+            sm_marquee: true, sm_album: true, sm_magnify: true, sm_growth: 1.4, sm_hop: true, sm_edge_glow: true, sm_flight: true, sm_react: true,
             theme: ThemeId::System, accent_mode: AccentMode::Windows, accent: 0x3B82C4,
             material: Material::Acrylic, opacity: 0.72, corners: Corners::Round,
             service: Service::Kappalol, fallback: Fallback::Off, domain: DOMAINS[0].into(),
@@ -452,6 +461,7 @@ impl Config {
         self.sm_tint = fix(self.sm_tint, 0.3, 0.95, 0.62);
         self.sm_shadows = fix(self.sm_shadows, 0.0, 1.0, 1.0);
         self.sm_corners = fix(self.sm_corners, 0.0, 1.0, 1.0);
+        self.sm_growth = fix(self.sm_growth, 1.1, 1.8, 1.4);
         self.sm_color &= 0xFFFFFF;
         self.seconds = fix(self.seconds, 2.0, 30.0, 7.0);
         self.done_seconds = fix(self.done_seconds, 2.0, 15.0, 4.0);

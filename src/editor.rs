@@ -6,7 +6,8 @@ use crate::{
     config::{self, BlurStyle, Choice, Config, StartTool, StartZoom, Wheel},
     gfx::*,
     marks::{Doc, Mark, P, Tool, grown, rect},
-    theme::Theme,
+    motion,
+    theme::{self, Morph, Theme},
     ui::*,
     win,
     win::{Next, View},
@@ -109,6 +110,7 @@ pub struct Editor {
     bitmap: Option<(Rc<Pixels>, ID2D1Bitmap1)>,
     surface: Option<Surface>,
     theme: Theme,
+    morph: Option<Morph>,
     mem: Mem,
     input: Input,
     canvas: Canvas,
@@ -129,6 +131,10 @@ pub struct Editor {
     /// A turn or flip asked for while drawing the last frame.
     pending: Option<Turn>,
     started: bool,
+    /// The picture is still turning or flipping over, since when.
+    spin: Option<(Turn, Instant)>,
+    /// The last tool that had options, and the last crop, for while they fade away.
+    had: (Tool, R),
     /// The result couldn't be made once already; don't keep the window from closing twice.
     stuck: bool,
 }
@@ -160,6 +166,7 @@ pub fn open(src: Arc<Snip>) -> windows::core::Result<HWND> {
         bitmap: None,
         surface: None,
         theme,
+        morph: None,
         mem: Mem::default(),
         input: Input::default(),
         canvas: Canvas::new(c.ed_wheel == Wheel::Zoom),
@@ -178,6 +185,8 @@ pub fn open(src: Arc<Snip>) -> windows::core::Result<HWND> {
         pending: None,
         started: false,
         stuck: false,
+        spin: None,
+        had: (Pen, R::default()),
     }));
     let at = RECT { left: x, top: y, right: x + w, bottom: y + h };
     let hwnd = win::create(e, w!("Edit snip"), WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, at)?;
@@ -297,6 +306,7 @@ impl Editor {
         {
             self.change(self.doc.cropped(a));
             self.canvas.fit();
+            self.canvas.carry((a.x, a.y));
         }
         self.pick(Move);
     }
@@ -313,6 +323,7 @@ impl Editor {
             self.sel = None;
             self.crop = (self.tool == Crop).then(|| self.doc.area());
             self.canvas.fit();
+            self.spin = (!self.theme.still).then(|| (how, Instant::now()));
         }
     }
     fn bitmap(&mut self) -> Option<ID2D1Bitmap1> {
@@ -854,7 +865,8 @@ impl Editor {
             out = Some(Why::Save);
         }
         let g = if self.copied { glyph::CHECK } else { glyph::COPY };
-        if ui.tool("copy", "Copy (Ctrl+C)", false, true, r(x - 35.0, 7.0, 34.0, 34.0), icon(g)) {
+        let k = ui.m.fresh(hash("copied"), g as u64, 0.16);
+        if ui.tool("copy", "Copy (Ctrl+C)", false, true, r(x - 35.0, 7.0, 34.0, 34.0), |s, a, c| s.icon(g, a, 15.0 * (0.55 + 0.45 * k), c.fade(k))) {
             out = Some(Why::Copy);
         }
         out
@@ -863,28 +875,64 @@ impl Editor {
     /// Options of the current tool, floating over the picture. Returns the space it takes.
     fn pill(&mut self, ui: &mut Ui, view: R) -> R {
         let kind = self.sel.map_or(self.tool, |i| self.doc.marks[i].tool);
+        let has = !matches!(kind, Move | Eraser);
+        let seen = ui.m.ramp(hash("pill"), has as u8 as f32, motion::POPOVER);
+        if seen == 0.0 {
+            return R::default();
+        }
+        if has {
+            self.had = (kind, self.crop.unwrap_or(self.had.1));
+        }
+        // On its way out it can't be used any more.
+        let blocked = ui.blocked;
+        ui.blocked |= !has;
+        let sheet = ui.sheet(view, motion::ease(seen));
+        let a = self.options(ui, view, self.had.0, 10.0 * (1.0 - motion::ease(seen)));
+        if sheet {
+            ui.s.unveil();
+        }
+        ui.blocked = blocked;
+        if has { a } else { R::default() }
+    }
+    fn options(&mut self, ui: &mut Ui, view: R, kind: Tool, down: f32) -> R {
         let (t, s) = (*ui.t, ui.s);
-        let inked = matches!(kind, Pen | Marker | Arrow | Line | Box | Ellipse | Text | Step);
         let blur = kind == Blur;
         let cover = blur && self.style.ed_blur == BlurStyle::Solid;
         let switch = matches!(kind, Box | Ellipse | Text);
         let wide = match kind {
-            Move | Eraser => return R::default(),
             Crop => 300.0,
             Blur if cover => 12.0 + 124.0 + 283.0,
             Blur => 12.0 + 124.0 + 176.0,
             _ => 12.0 + 283.0 + 172.0 + if switch { 126.0 } else { 0.0 },
         };
-        let a = r((view.mid().0 - wide / 2.0).round(), view.bottom() - PILL + 4.0, wide, 44.0);
+        // Another tool: it gets wider or narrower, and the new options come in.
+        let new = ui.m.fresh(hash("options"), (kind as u64) << 1 | cover as u64, motion::CONTENT_IN);
+        let wide = ui.m.ease(hash("wide"), wide, 140.0);
+        let a = r((view.mid().0 - wide / 2.0).round(), view.bottom() - PILL + 4.0 + down, wide, 44.0);
         for n in 1..=5 {
             let d = n as f32 * 1.6;
             s.fill(r(a.x - d, a.y - d + 3.0, a.w + 2.0 * d, a.h + 2.0 * d), t.rad(9.0, 18.0) + d, Rgba(0.0, 0.0, 0.0, 0.035));
         }
-        s.fill(a, t.rad(9.0, 18.0), t.sm.map_or(t.bg, |x| x.solid));
+        s.fill(a, t.rad(9.0, 18.0), t.pick(t.bg, |x| x.solid));
         s.stroke(a, t.rad(9.0, 18.0), t.edge, 1.0);
+        s.clip(a);
+        let sheet = ui.sheet(a, new);
+        self.controls(ui, a, kind);
+        if sheet {
+            s.unveil();
+        }
+        s.unclip();
+        a
+    }
+    fn controls(&mut self, ui: &mut Ui, a: R, kind: Tool) {
+        let (t, s) = (*ui.t, ui.s);
+        let inked = matches!(kind, Pen | Marker | Arrow | Line | Box | Ellipse | Text | Step);
+        let blur = kind == Blur;
+        let cover = blur && self.style.ed_blur == BlurStyle::Solid;
+        let switch = matches!(kind, Box | Ellipse | Text);
         let (mut x, y) = (a.x + 8.0, a.y + 6.0);
         if kind == Crop {
-            let c = self.crop.unwrap_or_default();
+            let c = self.had.1;
             s.text(&format!("{:.0} \u{D7} {:.0} px", c.w, c.h), r(x + 8.0, a.y, 124.0, a.h), BODY, t.text);
             if ui.button("nocrop", "Cancel", r(a.right() - 158.0, y, 74.0, 32.0), Kind::Normal) {
                 self.pick(Move);
@@ -892,7 +940,7 @@ impl Editor {
             if ui.button("crop", "Crop", r(a.right() - 78.0, y, 72.0, 32.0), Kind::Primary) {
                 self.apply_crop();
             }
-            return a;
+            return;
         }
         if blur {
             let mut n = self.style.ed_blur.index();
@@ -959,8 +1007,11 @@ impl Editor {
                 }
             }
         }
-        a
     }
+}
+
+fn t_speed(t: &Theme) -> f32 {
+    t.sm.map_or(1.0, |x| x.speed)
 }
 
 /// Toolbar pictures. The shapes are drawn rather than taken from the icon font, so they show
@@ -1032,10 +1083,14 @@ impl View for Editor {
             }
             win::RETHEME => {
                 let c = config::get();
-                self.theme = Theme::resolve(&c, None);
+                let new = Theme::resolve(&c, None);
+                self.morph = Morph::start(&self.theme, self.morph.take(), new);
+                if self.morph.is_none() {
+                    self.theme = new;
+                    win::dress(h, &self.theme, c.corners, false);
+                }
                 self.canvas.wheel_zooms = c.ed_wheel == Wheel::Zoom;
                 (self.style.ed_keys, self.style.ed_auto) = (c.ed_keys.clone(), c.ed_auto);
-                win::dress(h, &self.theme, c.corners, false);
                 win::redraw(h);
                 Some(LRESULT(0))
             }
@@ -1044,6 +1099,7 @@ impl View for Editor {
     }
 
     fn frame(&mut self, h: HWND) -> Next {
+        let morphing = theme::change(&mut self.theme, &mut self.morph, h);
         let (pw, ph) = win::client_px(h);
         let k = win::dpi(h);
         let ok = match &mut self.surface {
@@ -1069,6 +1125,7 @@ impl View for Editor {
         }
         let Some(bitmap) = self.bitmap() else { return Next::Close };
         let room = r(view.x + 16.0, view.y + 16.0, view.w - 32.0, view.h - 24.0 - PILL);
+        self.canvas.still = self.theme.still;
         self.canvas.layout(room, self.doc.base.w as f32, self.doc.base.h as f32, one);
         let at = self.canvas.at;
         // Moved out so the drawing code can borrow the rest.
@@ -1080,17 +1137,43 @@ impl View for Editor {
         t.cover(&s, r(0.0, 0.0, w, ht));
         s.clip(view);
         let full = at.rect(self.doc.area());
-        s.fill(grown(full, 1.0), 0.0, t.text.alpha(0.16));
-        s.clip(full);
-        s.zoomed(at.k, at.x, at.y);
+        let turned = self.spin.as_ref().map(|(how, t)| (*how, t.elapsed().as_secs_f32() * t_speed(&self.theme) / 0.3)).filter(|x| x.1 < 1.0);
+        if let Some((how, k)) = turned {
+            // From how it was to how it is: a quarter turn, or over its own middle.
+            let e = motion::bezier((0.45, 0.0), (0.15, 1.0), k);
+            let over = 2.0 * e - 1.0;
+            let (degrees, side) = match how {
+                Turn::Right => (-90.0 * (1.0 - e), (1.0, 1.0)),
+                Turn::Across => (0.0, (over, 1.0)),
+                Turn::Down => (0.0, (1.0, over)),
+            };
+            s.clip(view);
+            s.spun(at.k, (at.x, at.y), full.mid(), degrees, side);
+        } else {
+            self.spin = None;
+            s.fill(grown(full, 1.0), 0.0, t.text.alpha(0.16));
+            s.clip(full);
+            s.zoomed(at.k, at.x, at.y);
+        }
         self.doc.paint(&s, &bitmap, self.style.ed_step as usize, at.k > one * 2.5);
         if let Some(d) = &self.draft {
             d.paint(&s, &self.doc.base, self.doc.steps() + self.style.ed_step as usize);
         }
         s.unzoomed();
         s.unclip();
-        self.overlay(&s, &t);
+        let what = (self.crop.is_some() as u64) << 32 | self.sel.map_or(0, |i| i as u64 + 1);
+        let k = mem.fresh(hash("overlay"), what, 0.12);
+        if turned.is_none() {
+            if k < 1.0 {
+                s.veil(view, k);
+            }
+            self.overlay(&s, &t);
+            if k < 1.0 {
+                s.unveil();
+            }
+        }
         s.unclip();
+        let moving = turned.is_some() || k < 1.0 || self.canvas.moving;
 
         let mut ui = Ui::new(&s, &t, &mut mem, &mut input);
         let had = ui.taken();
@@ -1107,7 +1190,7 @@ impl View for Editor {
             _ if self.style.ed_auto && self.past.is_empty() => "Changes are copied as you go",
             _ => "",
         };
-        s.text(note, r(w / 2.0 - 160.0, foot.y, 320.0, FOOT), CAPTION.center(), t.text2);
+        ui.label(hash("note"), note, r(w / 2.0 - 160.0, foot.y, 320.0, FOOT), CAPTION.center(), t.text2);
         let fitted = self.canvas.fitted();
         let label = format!("{:.0}%", at.k / one * 100.0);
         let tip = if fitted { "Show actual size (Ctrl+1)" } else { "Fit the window (Ctrl+0)" };
@@ -1119,7 +1202,7 @@ impl View for Editor {
         let over = free && ui.i.inside && view.has(ui.i.x, ui.i.y) && !pill.has(ui.i.x, ui.i.y);
         ui.finish();
         let drawn = s.end();
-        let (busy, wake) = (mem.busy, mem.wake);
+        let (busy, wake) = (mem.busy || morphing || moving, mem.wake);
         (self.mem, self.input, self.surface) = (mem, input, Some(s));
         if let Err(e) = drawn {
             crate::log(&format!("editor lost its surface: {e}"));

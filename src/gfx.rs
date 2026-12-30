@@ -42,6 +42,16 @@ impl Rgba {
         let l = |a: f32, b: f32| a + (b - a) * t;
         Rgba(l(self.0, o.0), l(self.1, o.1), l(self.2, o.2), l(self.3, o.3))
     }
+    /// Like `mix`, for colours that let different amounts through: weighed by how much there is of each, so
+    /// that nothing in between is brighter than both ends.
+    pub fn fuse(self, o: Rgba, t: f32) -> Self {
+        let a = self.3 + (o.3 - self.3) * t;
+        if a <= 0.0 {
+            return self.mix(o, t);
+        }
+        let l = |x: f32, y: f32| (x * self.3 * (1.0 - t) + y * o.3 * t) / a;
+        Rgba(l(self.0, o.0), l(self.1, o.1), l(self.2, o.2), a)
+    }
     pub fn luma(self) -> f32 {
         let f = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
         0.2126 * f(self.0) + 0.7152 * f(self.1) + 0.0722 * f(self.2)
@@ -475,6 +485,15 @@ impl Surface {
         }
         Self::make(hwnd, w, h, scale, None)
     }
+    /// For a picture that floats over the screen on its own.
+    pub fn floating(hwnd: HWND, w: u32, h: u32) -> Result<Surface> {
+        Self::make(hwnd, w, h, 1.0, Some(None))
+    }
+    pub fn turn(&self, scale: f32, opacity: f32, degrees: f32) {
+        if let Show::Glass(g) = &self.show {
+            let _ = g.turn(self.px, 0.0, scale, opacity, degrees);
+        }
+    }
     fn make(hwnd: HWND, w: u32, h: u32, scale: f32, glass: Option<Option<f32>>) -> Result<Surface> {
         unsafe {
             let gfx = Gfx::get()?;
@@ -699,11 +718,67 @@ impl Surface {
         unsafe { self.dc.PopAxisAlignedClip() }
     }
 
+    /// Everything drawn next is stretched around the middle of `a` and moved down by `dy`.
+    pub fn posed(&self, a: R, (kx, ky): (f32, f32), dy: f32) {
+        let (x, y) = a.mid();
+        unsafe { self.dc.SetTransform(&Matrix3x2 { m11: kx, m12: 0.0, m21: 0.0, m22: ky, m31: x - x * kx, m32: y - y * ky + dy }) }
+    }
+    /// Until `unveil`, everything goes into `a` as one see-through sheet.
+    pub fn veil(&self, a: R, opacity: f32) {
+        self.layer(a, opacity, None);
+    }
+    /// Until `unveil`, what is drawn into `a` gets softer towards its edges, over so many units.
+    pub fn soft(&self, a: R, opacity: f32, across: bool, (start, end): (f32, f32)) {
+        let long = if across { a.w } else { a.h }.max(1.0);
+        let (p, q) = ((start / long).min(0.5), (end / long).min(0.5));
+        let at = |position: f32, a: f32| D2D1_GRADIENT_STOP { position, color: Rgba(0.0, 0.0, 0.0, a).d2d() };
+        let stops = [at(0.0, (p == 0.0) as u8 as f32), at(p, 1.0), at(1.0 - q, 1.0), at(1.0, (q == 0.0) as u8 as f32)];
+        let (x, y) = if across { (a.right(), a.y) } else { (a.x, a.bottom()) };
+        let line = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: a.x, y: a.y }, endPoint: Vector2 { x, y } };
+        let go = || -> Result<ID2D1Brush> {
+            unsafe {
+                let stops = self.dc.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                self.dc.CreateLinearGradientBrush(&line, None, &stops)?.cast()
+            }
+        };
+        self.layer(a, opacity, go().ok());
+    }
+    fn layer(&self, a: R, opacity: f32, mask: Option<ID2D1Brush>) {
+        let mut p = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: a.d2d(),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 },
+            opacity: opacity.clamp(0.0, 1.0),
+            opacityBrush: std::mem::ManuallyDrop::new(mask),
+            ..Default::default()
+        };
+        unsafe {
+            self.dc.PushLayer(&p, None);
+            std::mem::ManuallyDrop::drop(&mut p.opacityBrush);
+        }
+    }
+    pub fn unveil(&self) {
+        unsafe { self.dc.PopLayer() }
+    }
+
     // ---- pictures: drawing in picture coordinates, and drawing into a picture ----
 
     /// Everything drawn next is scaled by `k` and moved to `x`, `y`.
     pub fn zoomed(&self, k: f32, x: f32, y: f32) {
         unsafe { self.dc.SetTransform(&Matrix3x2 { m11: k, m12: 0.0, m21: 0.0, m22: k, m31: x, m32: y }) }
+    }
+    /// Like `zoomed`, then turned by `degrees` around `mid` and stretched by `kx`, `ky`; -1 is mirrored.
+    pub fn spun(&self, k: f32, (x, y): (f32, f32), mid: (f32, f32), degrees: f32, (kx, ky): (f32, f32)) {
+        let ((sin, cos), (x, y)) = (degrees.to_radians().sin_cos(), (x - mid.0, y - mid.1));
+        let m = Matrix3x2 {
+            m11: k * kx * cos,
+            m12: k * kx * sin,
+            m21: -k * ky * sin,
+            m22: k * ky * cos,
+            m31: x * kx * cos - y * ky * sin + mid.0,
+            m32: x * kx * sin + y * ky * cos + mid.1,
+        };
+        unsafe { self.dc.SetTransform(&m) }
     }
     pub fn unzoomed(&self) {
         self.zoomed(1.0, 0.0, 0.0);

@@ -3,13 +3,13 @@ use crate::{
     app::{Ev, post},
     config::{self, *},
     gfx::*,
-    helper, history, smooth, store,
-    theme::{ACCENTS, Theme},
+    helper, history, motion, smooth, store,
+    theme::{self, ACCENTS, Morph, Theme},
     ui::*,
     upload, win,
     win::{Next, View},
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 use windows::Win32::{
     Foundation::*,
     Graphics::{Direct2D::ID2D1Bitmap1, Gdi::*},
@@ -53,6 +53,12 @@ pub struct Panel {
     page: Page,
     surface: Option<Surface>,
     theme: Theme,
+    morph: Option<Morph>,
+    /// The page to show once the old one has faded, and since when either of them moves.
+    next: Option<Page>,
+    turned: Option<Instant>,
+    /// When the options of the other look came in.
+    unfold: Option<Instant>,
     mem: Mem,
     input: Input,
     thumbs: HashMap<u64, Option<ID2D1Bitmap1>>,
@@ -88,6 +94,10 @@ pub fn open(page: Page, new_user: bool) -> windows::core::Result<(HWND, Rc<RefCe
         page,
         surface: None,
         theme,
+        morph: None,
+        next: None,
+        turned: None,
+        unfold: None,
         mem: Mem::default(),
         input: Input::default(),
         thumbs: HashMap::new(),
@@ -144,13 +154,29 @@ struct Form<'u, 'a> {
     help: Option<String>,
     rows: usize,
     found: usize,
+    /// How far the page is scrolled. Rows remember their place on the page, not on the screen.
+    down: f32,
+    /// The row before is still coming in.
+    sheet: bool,
 }
 
 /// Where controls go that a search filtered out. `Ui::act` ignores them there.
 const AWAY: f32 = -9999.0;
 
 impl<'u, 'a> Form<'u, 'a> {
+    /// Where something that belongs at the current height is right now, and how visible.
+    fn glide(&mut self, id: u64) -> (f32, f32) {
+        let (y, seen) = self.ui.m.glide(id, self.y + self.down);
+        (y - self.down, seen)
+    }
+    /// The row before is complete.
+    fn lift(&mut self) {
+        if std::mem::take(&mut self.sheet) {
+            self.ui.s.unveil();
+        }
+    }
     fn end_group(&mut self) {
+        self.lift();
         if let Some((id, y)) = self.group.take() {
             self.ui.set_height(id, self.y - y);
             self.y += 24.0;
@@ -170,18 +196,27 @@ impl<'u, 'a> Form<'u, 'a> {
             (_, true) => self.page.to_string(),
             _ => format!("{}  \u{203A}  {}", self.page, self.title),
         };
-        let smooth = self.ui.t.sm.is_some();
+        let k = self.ui.t.k;
         if !title.is_empty() {
-            let at = r(self.x + if smooth { 4.0 } else { 0.0 }, self.y, self.w, 20.0);
-            self.ui.s.text(&title, at, STRONG, if smooth { self.ui.t.text2 } else { self.ui.t.text });
+            let (y, seen) = self.glide(hash(&title) ^ (self.page.len() as u64) << 40);
+            let at = r(self.x + 4.0 * k, y, self.w, 20.0);
+            self.ui.s.text(&title, at, STRONG, self.ui.t.text.mix(self.ui.t.text2, k).fade(seen));
             self.y += 28.0;
         }
         let id = hash(&title) ^ (self.page.len() as u64) << 50 ^ self.x.to_bits() as u64;
-        let a = r(self.x, self.y, self.w, self.ui.height(id));
-        if !(cards && smooth) {
-            self.ui.s.fill(a, self.ui.t.rad(7.0, 16.0), self.ui.t.panel);
-            if !smooth {
-                self.ui.s.stroke(a, 7.0, self.ui.t.line, 1.0);
+        let (top, seen) = self.glide(id);
+        let end = self.y + self.ui.height(id);
+        let start = std::mem::replace(&mut self.y, end);
+        let end = self.glide(id ^ 1).0;
+        self.y = start;
+        let a = r(self.x, top, self.w, (end - top).max(0.0));
+        // One panel for all of them dissolves into a card for each.
+        let whole = if cards { 1.0 - k } else { 1.0 } * seen;
+        if whole > 0.0 {
+            let rad = self.ui.t.rad(7.0, 16.0);
+            self.ui.s.fill(a, rad, self.ui.t.panel.fade(whole));
+            if k < 1.0 {
+                self.ui.s.stroke(a, rad, self.ui.t.line.fade((1.0 - k) * seen), 1.0);
             }
         }
         (self.group, self.rows) = (Some((id, self.y)), 0);
@@ -198,14 +233,10 @@ impl<'u, 'a> Form<'u, 'a> {
             return;
         }
         let h = self.ui.s.measure(text, BODY.wrap(), self.w).1;
-        self.ui.s.text(text, r(self.x, self.y, self.w, h), BODY.wrap(), self.ui.t.text2);
+        self.lift();
+        let (y, seen) = self.glide(hash(text));
+        self.ui.s.text(text, r(self.x, y, self.w, h), BODY.wrap(), self.ui.t.text2.fade(seen));
         self.y += h + 20.0;
-    }
-    fn divider(&mut self) {
-        if self.rows > 0 {
-            self.ui.s.fill(r(self.x + 16.0, self.y, self.w - 32.0, 1.0), 0.0, self.ui.t.line);
-        }
-        self.rows += 1;
     }
     /// Explains the next row in a tooltip.
     fn explain(&mut self, text: &str) -> &mut Self {
@@ -218,9 +249,18 @@ impl<'u, 'a> Form<'u, 'a> {
         if !self.wants(&format!("{title} {about} {}", help.as_deref().unwrap_or(""))) {
             return r(AWAY, AWAY, cw, 32.0);
         }
+        self.lift();
         self.open_group(true);
-        if self.ui.t.sm.is_none() {
-            self.divider();
+        let id = hash(&self.key(title));
+        let real = self.y;
+        let (y, seen) = self.glide(id);
+        self.y = y;
+        if self.ui.t.k < 1.0 {
+            let line = r(self.x + 16.0, self.y, self.w - 32.0, 1.0);
+            if self.rows > 0 {
+                self.ui.s.fill(line, 0.0, self.ui.t.line.fade(1.0 - self.ui.t.k));
+            }
+            self.rows += 1;
         }
         let tw = self.w - cw - 48.0;
         let tw = if help.is_some() { tw - 24.0 } else { tw };
@@ -228,8 +268,10 @@ impl<'u, 'a> Form<'u, 'a> {
         let ah = if about.is_empty() { 0.0 } else { self.ui.s.measure(about, CAPTION.wrap(), tw).1 + 2.0 };
         let h = (th + ah + 24.0).max(52.0);
         let top = self.y + (h - th - ah) / 2.0;
+        self.sheet = self.ui.sheet(r(self.x, self.y, self.w, h).inset(-4.0), seen);
+        self.ui.m.leaves(id, title, about, r(self.x, self.y, self.w, h), 16.0);
         if self.ui.t.sm.is_some() {
-            self.ui.s.fill(r(self.x, self.y, self.w, h), self.ui.t.rad(0.0, 14.0), self.ui.t.panel);
+            self.ui.s.fill(r(self.x, self.y, self.w, h), self.ui.t.rad(0.0, 14.0), self.ui.t.panel.fade(self.ui.t.k));
         }
         self.ui.s.text(title, r(self.x + 16.0, top, tw, th), BODY.wrap(), self.ui.t.text);
         if ah > 0.0 {
@@ -244,7 +286,7 @@ impl<'u, 'a> Form<'u, 'a> {
             self.ui.tip(&format!("?{key}"), &help, mark, over);
         }
         let a = r(self.x + self.w - cw - 16.0, self.y + (h - 32.0) / 2.0, cw, 32.0);
-        self.y += h + if self.ui.t.sm.is_some() { 6.0 } else { 0.0 };
+        self.y = real + h + 6.0 * self.ui.t.k;
         a
     }
     /// After a control: keep it in view if the keyboard moved there.
@@ -267,7 +309,7 @@ impl<'u, 'a> Form<'u, 'a> {
     fn choice<T: Choice>(&mut self, title: &str, about: &str, v: &mut T) {
         let (labels, mut n) = (T::labels(), v.index());
         let wide = self.ui.segments_width(&labels);
-        let (a, key) = (self.row(title, about, wide.unwrap_or(210.0)), self.key(title));
+        let (a, key) = (self.row(title, about, wide.map_or(210.0, |w| self.ui.t.between(210.0, w))), self.key(title));
         let new = match wide {
             Some(_) => self.ui.segments(&key, &labels, &mut n, a),
             None => self.ui.dropdown(&key, &labels, &mut n, a),
@@ -389,6 +431,18 @@ impl Panel {
         win::redraw(h);
     }
     pub fn go(&mut self, h: HWND, p: Page) {
+        if self.page != p && !self.theme.still && self.surface.is_some() {
+            if self.next.is_none() {
+                self.turned = Some(Instant::now());
+            }
+            self.next = Some(p);
+        } else {
+            self.next = None;
+            self.turn(p);
+        }
+        win::redraw(h);
+    }
+    fn turn(&mut self, p: Page) {
         if self.page != p {
             self.page = p;
             self.find.clear();
@@ -396,12 +450,18 @@ impl Panel {
             (self.sure, self.copied) = (None, None);
             self.running = crate::sys::running_apps();
         }
-        win::redraw(h);
     }
     pub fn retheme(&mut self, h: HWND) {
         let c = config::get();
-        self.theme = Theme::resolve(&c, None);
-        win::dress(h, &self.theme, c.corners, false);
+        let new = Theme::resolve(&c, None);
+        if new.sm.is_some() != self.morph.as_ref().map_or(self.theme, |m| *m.goal()).sm.is_some() {
+            self.unfold = Some(Instant::now());
+        }
+        self.morph = Morph::start(&self.theme, self.morph.take(), new);
+        if self.morph.is_none() {
+            self.theme = new;
+            win::dress(h, &self.theme, c.corners, false);
+        }
         win::redraw(h);
     }
     fn show(&mut self, p: Page, f: &mut Form, c: &mut Config) {
@@ -487,6 +547,25 @@ impl View for Panel {
             crate::log(&format!("settings window could not draw: {e}"));
             return Next::Close;
         }
+        let morphing = theme::change(&mut self.theme, &mut self.morph, h);
+        if !morphing {
+            self.unfold = None;
+        }
+        // One page fades before the next one comes in.
+        let pace = self.theme.sm.map_or(1.0, |x| x.speed);
+        let mut shown = 1.0;
+        if let Some(t) = self.turned {
+            let t = t.elapsed().as_secs_f32() * pace;
+            match self.next {
+                Some(_) if t < motion::CONTENT_OUT => shown = 1.0 - t / motion::CONTENT_OUT,
+                Some(p) => {
+                    (self.next, self.turned, shown) = (None, Some(Instant::now()), 0.0);
+                    self.turn(p);
+                }
+                None if t < motion::CONTENT_IN => shown = motion::ease(t / motion::CONTENT_IN),
+                None => self.turned = None,
+            }
+        }
         // Moved out so the page code can borrow the rest of the panel.
         let s = self.surface.take().unwrap();
         let (mut mem, mut input) = (std::mem::take(&mut self.mem), std::mem::take(&mut self.input));
@@ -495,16 +574,18 @@ impl View for Panel {
         s.begin();
         if t.sm.is_some() {
             t.cover(&s, r(0.0, 0.0, w, ht));
-        } else {
-            s.fill(r(0.0, 0.0, SIDE, ht), 0.0, t.backdrop(t.side));
         }
-        // Text needs a calm background, so the page itself lets less through.
-        let page = t.backdrop(t.bg);
-        if t.sm.is_none() {
-            s.fill(r(SIDE, 0.0, w - SIDE, ht), 0.0, page.alpha(page.3.max(0.5 + page.3 / 2.0)));
-        }
-        if t.material == Material::Solid && t.sm.is_none() {
-            s.fill(r(SIDE, 0.0, 1.0, ht), 0.0, t.line);
+        // What is left of the usual look.
+        let usual = 1.0 - t.k;
+        if usual > 0.0 {
+            let clear = |c: Rgba| if t.material == Material::Solid { c } else { c.alpha(t.opacity) };
+            s.fill(r(0.0, 0.0, SIDE, ht), 0.0, clear(t.side).fade(usual));
+            // Text needs a calm background, so the page itself lets less through.
+            let page = clear(t.bg);
+            s.fill(r(SIDE, 0.0, w - SIDE, ht), 0.0, page.alpha(page.3.max(0.5 + page.3 / 2.0)).fade(usual));
+            if t.material == Material::Solid {
+                s.fill(r(SIDE, 0.0, 1.0, ht), 0.0, t.line.fade(usual));
+            }
         }
 
         let mut c = (*config::get()).clone();
@@ -516,14 +597,20 @@ impl View for Panel {
         let searching = !self.find.trim().is_empty();
         for (n, (p, icon, label)) in PAGES.iter().enumerate() {
             let gap = if n > 0 { 8.0 } else { 0.0 };
-            if ui.nav(label, *icon, label, self.page == *p && !searching, r(8.0, 54.0 + gap + n as f32 * 37.0, SIDE - 16.0, 35.0)) {
+            if ui.nav(label, *icon, label, self.next.unwrap_or(self.page) == *p && !searching, r(8.0, 54.0 + gap + n as f32 * 37.0, SIDE - 16.0, 35.0)) {
                 to = Some(*p);
             }
         }
-        if let Some(v) = &self.update
-            && ui.button("update", &format!("Get {v}"), r(16.0, ht - 48.0, SIDE - 32.0, 32.0), Kind::Primary)
-        {
-            post(Ev::OpenReleases);
+        let k = ui.m.ramp(hash("updateseen"), self.update.is_some() as u8 as f32, motion::CONTENT_IN);
+        if let Some(v) = &self.update {
+            let a = r(16.0, ht - 48.0 + 8.0 * (1.0 - k), SIDE - 32.0, 32.0);
+            let sheet = ui.sheet(a, k);
+            if ui.button("update", &format!("Get {v}"), a, Kind::Primary) {
+                post(Ev::OpenReleases);
+            }
+            if sheet {
+                s.unveil();
+            }
         }
 
         let view = r(SIDE, 0.0, w - SIDE, ht);
@@ -531,11 +618,24 @@ impl View for Panel {
         let old = ui.height(total);
         let y = ui.scroll(view, old);
         s.clip(view);
+        // Rows fade out where the page goes on.
+        let deep = |hidden: f32| if t.sm.is_some() { hidden.clamp(0.0, 26.0) * t.k } else { 0.0 };
+        let soft = (deep(y), deep(old - ht - y));
+        let sheet = shown < 1.0 || soft != (0.0, 0.0);
+        if sheet {
+            s.soft(view, shown, false, soft);
+        }
         ui.live = r(view.x, view.y, view.w - 12.0, view.h);
         let cw = (view.w - 64.0).min(720.0);
         let x = view.x + ((view.w - cw) / 2.0).min(48.0).floor();
-        let mut f = Form { ui: &mut ui, x, w: cw, y: 24.0 - y, view, title: String::new(), page: "", find: vec![], group: None, help: None, rows: 0, found: 0 };
+        let mut f = Form { ui: &mut ui, x, w: cw, y: 24.0 - y, view, title: String::new(), page: "", find: vec![], group: None, help: None, rows: 0, found: 0, down: y, sheet: false };
         let name = PAGES.iter().find(|p| p.0 == self.page).unwrap().2;
+        ui_flow(f.ui, searching, self.page, cw, self.new_user);
+        // Without glass a new page also rises a little.
+        if self.next.is_none() {
+            f.y += (1.0 - t.k) * (1.0 - shown) * 10.0;
+            f.down -= (1.0 - t.k) * (1.0 - shown) * 10.0;
+        }
         let title = match () {
             _ if searching => "Search results",
             _ if self.new_user && self.page == Page::General => "Welcome",
@@ -557,22 +657,36 @@ impl View for Panel {
         } else {
             f.page = name;
             let id = hash("resetpage");
-            if self.page != Page::Uploads && reset(&c, self.page) != c {
+            let some = self.page != Page::Uploads && reset(&c, self.page) != c;
+            let k = f.ui.m.ramp(id ^ (self.page as u64 + 1) << 48, some as u8 as f32, motion::POPOVER);
+            if k > 0.0 {
                 let label = if self.sure == Some(id) { "Really reset?" } else { "Reset this page" };
-                if f.ui.button("resetpage", label, r(x + cw - 132.0, f.y - 48.0, 132.0, 32.0), Kind::Normal) && self.confirm(id) {
+                let (a, blocked) = (r(x + cw - 132.0, f.y - 48.0, 132.0, 32.0), f.ui.blocked);
+                f.ui.blocked |= !some;
+                let sheet = f.ui.sheet(a, k);
+                if f.ui.button("resetpage", label, a, Kind::Normal) && some && self.confirm(id) {
                     c = reset(&c, self.page);
                 }
+                if sheet {
+                    s.unveil();
+                }
+                f.ui.blocked = blocked;
             }
             self.show(self.page, &mut f, &mut c);
         }
         f.end_group();
+        // While one look turns into the other the old options fade as a whole.
+        f.ui.leave_rows(y, !morphing || self.unfold.is_none());
         let bottom = f.y + y + 8.0;
         ui.set_height(total, bottom);
+        if sheet {
+            s.unveil();
+        }
         s.unclip();
         ui.live = r(0.0, 0.0, w, ht);
         ui.finish();
         let drawn = s.end();
-        let (busy, wake) = (mem.busy, mem.wake);
+        let (busy, wake) = (mem.busy || morphing || self.turned.is_some() || self.unfold.is_some(), mem.wake);
         (self.mem, self.input, self.surface) = (mem, input, Some(s));
         if let Err(e) = drawn {
             crate::log(&format!("settings window lost its surface: {e}"));
@@ -589,6 +703,21 @@ impl View for Panel {
         }
         if busy { Next::Now } else { wake.map_or(Next::Idle, Next::After) }
     }
+}
+
+/// Rows move when others come or go, but not when it's another page or the window has another width.
+fn ui_flow(ui: &mut Ui, searching: bool, page: Page, width: f32, new_user: bool) {
+    let what = if searching { 99 } else { page as u64 };
+    ui.m.flow(1 + what + ((new_user as u64) << 8) + ((width.to_bits() as u64) << 16));
+}
+
+/// Motion that smooth has no switch for.
+fn only_here(f: &mut Form, c: &mut Config, springy: bool) {
+    f.group("Popup");
+    if springy {
+        f.toggle("Fly the snip into the popup", "The picture travels from the pointer to its place.", &mut c.sm_flight);
+    }
+    f.toggle("Move under the pointer", "The popup rises a little when you point at it and gives way when you press it.", &mut c.sm_react);
 }
 
 /// Settings that belong to each page, for "Reset this page". A test makes sure none is forgotten.
@@ -616,7 +745,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Look => &[
             "smooth", "sm_follow", "sm_theme", "sm_glass", "sm_tint", "sm_shadows", "sm_corners", "sm_border", "sm_saving", "sm_accent",
-            "sm_color", "sm_font", "sm_anim", "sm_style", "sm_speed", "theme", "accent_mode", "accent", "material", "opacity", "corners",
+            "sm_color", "sm_font", "sm_anim", "sm_style", "sm_speed", "sm_marquee", "sm_album", "sm_magnify", "sm_growth", "sm_hop",
+            "sm_edge_glow", "sm_flight", "sm_react", "theme", "accent_mode", "accent", "material", "opacity", "corners",
         ],
         Page::Service => &[
             "uploads", "service", "fallback", "retries", "domain", "long_links", "add_ext", "litter_time", "litter_long", "tmp_time",
@@ -881,9 +1011,37 @@ impl Panel {
         f.group("Smooth look");
         f.explain("Glass, round shapes and springy motion after smooth, the open-source taskbar for Windows 11. It covers the popup, menus and every window. Your usual theme comes back when you turn this off.")
             .toggle("Use the smooth look", "", &mut c.smooth);
-        if c.smooth {
-            return self.smooth_look(f, c);
+        // After a change the old options fade before the new ones come in.
+        let to = self.morph.as_ref().map_or(self.theme, |m| *m.goal());
+        let pace = to.sm.or(self.theme.sm).map_or(1.0, |x| x.speed);
+        let t = self.unfold.filter(|_| self.morph.is_some()).map(|t| t.elapsed().as_secs_f32() * pace);
+        let (old, shown) = match t {
+            Some(t) if t < 0.16 => (true, 1.0 - t / 0.16),
+            Some(t) => (false, motion::ease((t - 0.16) / 0.4)),
+            None => (false, 1.0),
+        };
+        if shown == 1.0 && !old {
+            self.unfold = None;
         }
+        f.end_group();
+        // The heading is there already.
+        f.title.clear();
+        let below = r(f.view.x, f.y, f.view.w, f.view.bottom() - f.y);
+        let sheet = shown < 1.0 && below.h > 0.0;
+        if sheet {
+            f.ui.s.veil(below, shown);
+        }
+        // Nothing on its way out can be clicked.
+        let blocked = f.ui.blocked;
+        f.ui.blocked |= old;
+        if to.sm.is_some() != old { self.smooth_look(f, c) } else { self.usual_look(f, c) }
+        f.end_group();
+        f.ui.blocked = blocked;
+        if sheet {
+            f.ui.s.unveil();
+        }
+    }
+    fn usual_look(&mut self, f: &mut Form, c: &mut Config) {
         f.group("Theme");
         // Small previews say more than names.
         let (s, t) = (f.ui.s, *f.ui.t);
@@ -893,7 +1051,7 @@ impl Panel {
             f.open_group(false);
             for (n, (id, name)) in ThemeId::ITEMS.iter().enumerate() {
                 let a = r(f.x + 16.0 + (n % 4) as f32 * (tile + 12.0), f.y + 16.0 + (n / 4) as f32 * 98.0, tile, 66.0);
-                let p = Theme::resolve(&Config { theme: *id, ..c.clone() }, None);
+                let p = Theme::resolve(&Config { theme: *id, smooth: false, ..c.clone() }, None);
                 let wid = hash(name);
                 let hit = f.ui.act(wid, r(a.x, a.y, a.w, 88.0));
                 s.fill(a, 6.0, p.bg);
@@ -902,9 +1060,10 @@ impl Panel {
                 s.fill(r(a.x + 10.0, a.y + 42.0, 34.0, 13.0), 3.5, p.accent);
                 let on = c.theme == *id;
                 let k = f.ui.m.ease(wid ^ 7, (on || hit.hover) as u8 as f32, 130.0);
-                s.stroke(a, 6.0, t.edge.mix(if on { t.accent } else { t.text2 }, k), if on { 2.0 } else { 1.0 });
+                let chosen = f.ui.m.ease(wid ^ 8, on as u8 as f32, 130.0);
+                s.stroke(a, 6.0, t.edge.mix(t.text2.mix(t.accent, chosen), k), 1.0 + chosen);
                 f.ui.ring(wid, a, 6.0);
-                s.text(name, r(a.x, a.bottom() + 3.0, a.w, 20.0), CAPTION.center(), if on { t.text } else { t.text2 });
+                s.text(name, r(a.x, a.bottom() + 3.0, a.w, 20.0), CAPTION.center(), t.text2.mix(t.text, chosen));
                 if hit.clicked {
                     c.theme = *id;
                 }
@@ -942,12 +1101,13 @@ impl Panel {
             f.toggle("Match my smooth settings", "Uses what you set in smooth itself, and changes along with it. Hookshot only reads that file.", &mut c.sm_follow);
             if c.sm_follow {
                 f.row("Everything else comes from smooth", "Turn this off to set colours, glass, corners and motion here.", 0.0);
-                return;
+                return only_here(f, c, true);
             }
         }
         f.group("Colours");
         f.choice("Theme", "", &mut c.sm_theme);
         f.choice("Accent", "Automatic takes it from your wallpaper.", &mut c.sm_accent);
+        f.toggle("Colour from the picture", "The popup takes its accent from the snip it shows.", &mut c.sm_album);
         if c.sm_accent == SmAccent::Custom {
             let a = f.row("Colour", "", 9.0 * 32.0);
             for (n, (hex, name)) in smooth::ACCENTS.iter().enumerate() {
@@ -986,6 +1146,18 @@ impl Panel {
         if c.sm_anim != SmAnim::Off {
             f.choice("Character", "", &mut c.sm_style);
             f.choice("Speed", "", &mut c.sm_speed);
+            f.toggle("Scroll long titles", "Text that doesn't fit passes by instead of being cut off.", &mut c.sm_marquee);
+            f.toggle("Glow at the screen edge", "A short light where the popup comes in.", &mut c.sm_edge_glow);
+            f.group("Icons");
+            f.toggle("Magnify icons", "They grow as the pointer comes near.", &mut c.sm_magnify);
+            if c.sm_magnify {
+                let v = percent(c.sm_growth);
+                f.slider("How much they grow", "", &mut c.sm_growth, 1.1, 1.8, 0.05, v);
+            }
+            if c.sm_style == SmStyle::Springy {
+                f.toggle("Let icons hop", "On a click, and when an upload is done.", &mut c.sm_hop);
+            }
+            only_here(f, c, c.sm_style == SmStyle::Springy);
         }
     }
 
@@ -1269,8 +1441,13 @@ impl Panel {
         f.open_group(false);
         for e in &list {
             const H: f32 = 72.0;
-            f.divider();
-            let a = r(f.x, f.y, f.w, H);
+            f.lift();
+            let (y, seen) = f.glide(e.id);
+            if f.rows > 0 {
+                s.fill(r(f.x + 16.0, y, f.w - 32.0, 1.0), 0.0, t.line);
+            }
+            f.rows += 1;
+            let a = r(f.x, y, f.w, H);
             f.y += H;
             // Only draw what can be seen; the list can be long.
             if a.bottom() < f.view.y || a.y > f.view.bottom() {
@@ -1284,6 +1461,7 @@ impl Panel {
                 let png = std::fs::read(history::thumb_path(e.id)).ok()?;
                 s.bitmap(&decode(&png, 256).ok()?.0).ok()
             });
+            f.sheet = f.ui.sheet(a, seen);
             let pic = r(a.x + 12.0, a.y + 10.0, 76.0, 52.0);
             s.fill(pic, t.rad(4.0, 10.0), t.text.alpha(0.06));
             if let Some(b) = b {
@@ -1292,7 +1470,9 @@ impl Panel {
             s.stroke(pic, t.rad(4.0, 10.0), t.text.alpha(0.12), 1.0);
             let timed = upload::can_delete(e.service, &e.delete);
             let tw = a.w - 104.0 - if timed { 174.0 } else { 136.0 };
-            s.text(e.link.trim_start_matches("https://"), r(a.x + 104.0, a.y + 15.0, tw, 20.0), BODY, t.text);
+            let (link, at) = (e.link.trim_start_matches("https://"), r(a.x + 104.0, a.y + 15.0, tw, 20.0));
+            // Only the one under the pointer passes by; a whole list on the move would be tiring.
+            if f.ui.over(a) { f.ui.line(e.id, link, at, BODY, t.text) } else { s.text(link, at, BODY, t.text) }
             let mut about = format!("{}  \u{B7}  {}  \u{B7}  {}", Service::ITEMS[e.service.index()].1, history::ago(e.when), history::bytes(e.size));
             if let Some(u) = e.until {
                 about += &format!("  \u{B7}  {}", history::left(u));
@@ -1305,7 +1485,9 @@ impl Panel {
             if stuck {
                 about = "It couldn't be deleted online. Check your connection and try again.".into();
             }
-            s.text(&about, r(a.x + 104.0, a.y + 37.0, tw, 18.0), CAPTION, if sure || stuck { t.danger } else { t.text2 });
+            f.ui.m.leaves(e.id, link, &about, a, 104.0);
+            let red = f.ui.m.ease(e.id ^ 5, (sure || stuck) as u8 as f32, 120.0);
+            f.ui.label(e.id ^ 6, &about, r(a.x + 104.0, a.y + 37.0, tw, 18.0), CAPTION, t.text2.mix(t.danger, red));
             let at = |n: f32| r(a.right() - 12.0 - 38.0 * n, a.y + 19.0, 34.0, 34.0);
             let copied = self.copied == Some(e.id);
             if f.ui.icon_button(&format!("copy{}", e.id), if copied { glyph::CHECK } else { glyph::COPY }, at(3.0), if copied { t.good } else { t.text }).clicked {

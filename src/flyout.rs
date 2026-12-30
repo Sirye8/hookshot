@@ -3,6 +3,7 @@ use crate::{
     app::{Ev, post},
     config,
     gfx::*,
+    motion,
     smooth::{self, Shadow},
     theme::Theme,
     ui::*,
@@ -44,6 +45,9 @@ pub struct Flyout {
     closing: bool,
     shadow: Shadow,
     born: Instant,
+    /// How visible it was when it started to close, and since when.
+    gone: Option<(f32, Instant)>,
+    shown: f32,
 }
 
 fn pad(t: &Theme) -> f32 {
@@ -73,6 +77,8 @@ pub fn open(items: Vec<Item>, at: POINT, width: f32) -> windows::core::Result<()
         closing: false,
         shadow: Shadow::default(),
         born: Instant::now(),
+        gone: None,
+        shown: 0.0,
     }));
     let rect = RECT { left: x, top: y, right: x + pw, bottom: y + ph };
     let w = win::create(v, w!("Hookshot menu"), WS_EX_TOPMOST | WS_EX_TOOLWINDOW, WS_POPUP, rect)?;
@@ -112,8 +118,16 @@ impl View for Flyout {
         }
     }
     fn frame(&mut self, h: HWND) -> Next {
-        if self.closing || self.input.take(VK_ESCAPE) {
-            return Next::Close;
+        self.closing |= self.input.take(VK_ESCAPE);
+        if self.closing && self.gone.is_none() {
+            match self.theme.sm {
+                Some(x) if !x.still && self.surface.is_some() => self.gone = Some((self.shown, Instant::now())),
+                _ => return Next::Close,
+            }
+        }
+        if self.closing {
+            // Only fading out from here on.
+            self.input = Input { inside: self.input.inside, x: self.input.x, y: self.input.y, ..Default::default() };
         }
         if self.input.take(VK_DOWN) || self.input.take(VK_TAB) {
             (self.pick, self.mem.keyboard) = (self.step(1), true);
@@ -137,20 +151,36 @@ impl View for Flyout {
         smooth::glass(s, &t, h, whole, rad);
         let mut moving = false;
         if let Some(x) = &t.sm {
-            let k = if x.still { 1.0 } else { (self.born.elapsed().as_secs_f32() / 0.14 * x.speed).min(1.0) };
+            let gone = |since: Instant, secs: f32| since.elapsed().as_secs_f32() / secs * x.speed;
+            let mut k = if x.still { 1.0 } else { motion::ease(gone(self.born, motion::POPOVER)) };
+            let mut size = 0.93 + 0.07 * k;
             moving = k < 1.0;
-            let k = 1.0 - (1.0 - k).powi(4);
-            s.form(rad, 0.93 + 0.07 * k, k);
+            if let Some((from, since)) = self.gone {
+                let out = gone(since, motion::LEAVE);
+                if out >= 1.0 {
+                    return Next::Close;
+                }
+                k = from * (1.0 - motion::leave(out));
+                (size, moving) = (0.96 + 0.04 * k, true);
+            }
+            self.shown = k;
+            s.form(rad, size, k);
             let mut b = RECT::default();
             unsafe {
                 let _ = GetWindowRect(h, &mut b);
             }
             self.shadow.follow(h, &t, (b.left, b.top, b.right - b.left, b.bottom - b.top), s.scale, rad, k, false);
         }
+        // In the usual look only what is in it comes in.
+        let k = if t.sm.is_some() || t.still { 1.0 } else { motion::ease(self.born.elapsed().as_secs_f32() / 0.12) };
+        moving |= k < 1.0;
         let keyboard = self.mem.keyboard;
-        let _ui = Ui::new(s, &t, &mut self.mem, &mut self.input);
+        let ui = Ui::new(s, &t, &mut self.mem, &mut self.input);
         let p = pad(&t);
-        let mut y = p;
+        let mut y = p - 6.0 * (1.0 - k);
+        if k < 1.0 {
+            s.veil(whole, k);
+        }
         let mut chosen = None;
         for (n, it) in self.items.iter().enumerate() {
             if it.ev.is_none() {
@@ -159,21 +189,31 @@ impl View for Flyout {
                 continue;
             }
             let a = r(p, y, self.size.0 - 2.0 * p, ROW);
-            let over = self.input.inside && a.has(self.input.x, self.input.y);
+            let over = !self.closing && ui.i.inside && a.has(ui.i.x, ui.i.y);
             if over && !keyboard {
                 self.pick = Some(n);
             }
-            if self.pick == Some(n) {
-                s.fill(a.inset(1.0), t.rad(5.0, 11.0), t.hover);
+            let on = ui.m.ease(n as u64 + 2, (self.pick == Some(n)) as u8 as f32, 70.0);
+            if self.pick == Some(n) || t.sm.is_none() && on > 0.0 {
+                match &t.sm {
+                    Some(x) => {
+                        let (at, rad, k) = ui.m.hot(x, 1, a.inset(1.0), t.rad(5.0, 11.0), ui.taken());
+                        s.fill(at, rad, t.hover.fade(k));
+                    }
+                    None => s.fill(a.inset(1.0), 5.0, t.hover.fade(on)),
+                }
             }
             s.icon(it.icon, r(a.x + 8.0, a.y, 22.0, a.h), 15.0, t.text2);
             let note = if it.note.is_empty() { 0.0 } else { s.measure(&it.note, CAPTION, 400.0).0 + 10.0 };
             s.text(&it.label, r(a.x + 40.0, a.y, a.w - 50.0 - note, a.h), BODY, t.text);
             s.text(&it.note, r(a.right() - note - 8.0, a.y, note, a.h), CAPTION.right(), t.text2);
-            if over && self.input.released {
+            if over && ui.i.released {
                 chosen = Some(n);
             }
             y += ROW;
+        }
+        if k < 1.0 {
+            s.unveil();
         }
         if go {
             chosen = self.pick;
@@ -186,8 +226,9 @@ impl View for Flyout {
             if let Some(e) = self.items[n].ev.take() {
                 post(e);
             }
-            return Next::Close;
+            self.closing = true;
+            return Next::Now;
         }
-        if moving { Next::Now } else { Next::Idle }
+        if moving || self.mem.busy { Next::Now } else { Next::Idle }
     }
 }

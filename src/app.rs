@@ -338,7 +338,15 @@ extern "system" fn main_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     T_PAUSE => post(Ev::Pause(None)),
                     T_FRONT => {
                         let _ = KillTimer(Some(h), T_FRONT);
-                        APP.with_borrow_mut(|a| a.keys.sync(&config::get(), a.paused));
+                        let popups = APP.with_borrow_mut(|a| {
+                            a.keys.sync(&config::get(), a.paused);
+                            a.popups.clone()
+                        });
+                        for (h, p) in popups.iter().rev() {
+                            if let Ok(p) = p.try_borrow() {
+                                p.raise(*h);
+                            }
+                        }
                     }
                     T_TRIM => {
                         let _ = KillTimer(Some(h), T_TRIM);
@@ -1308,7 +1316,12 @@ fn act(id: u64, a: Act) {
         }
         Act::Drag => {
             if let Some(f) = file_of(&s) {
-                drag(&f);
+                // With the smooth look the picture hangs on the pointer.
+                let ours = popup_of(id).filter(|(h, p)| p.borrow_mut().pick_up(*h));
+                drag(&f, ours.is_some());
+                if let Some((h, p)) = ours {
+                    p.borrow_mut().let_go(h);
+                }
             }
         }
         Act::Open => {
@@ -1347,11 +1360,14 @@ fn act(id: u64, a: Act) {
 }
 
 /// Drag the snip straight into another program.
-fn drag(f: &Path) {
+fn drag(f: &Path, ours: bool) {
     unsafe {
         let go = || -> Result<()> {
             let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(f), None)?;
             let data: IDataObject = item.BindToHandler(None, &BHID_DataObject)?;
+            if ours {
+                return crate::afloat::drag(&data);
+            }
             SHDoDragDrop(None, &data, None, windows::Win32::System::Ole::DROPEFFECT_COPY).map(|_| ())
         };
         if let Err(e) = go() {

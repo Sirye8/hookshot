@@ -97,6 +97,10 @@ impl Glass {
     }
     /// Everything in pixels. `scale` shrinks it towards its middle.
     pub fn set(&self, (w, h): (u32, u32), rad: f32, scale: f32, opacity: f32) -> Result<()> {
+        self.turn((w, h), rad, scale, opacity, 0.0)
+    }
+    /// Like `set`, also turned by some degrees.
+    pub fn turn(&self, (w, h): (u32, u32), rad: f32, scale: f32, opacity: f32, degrees: f32) -> Result<()> {
         let (w, h) = (w as f32, h as f32);
         let size = Vector2 { x: w, y: h };
         self.shape.SetSize(size)?;
@@ -106,6 +110,7 @@ impl Glass {
         self.content.SetSize(size)?;
         self.root.SetCenterPoint(Vector3 { x: w / 2.0, y: h / 2.0, z: 0.0 })?;
         self.root.SetScale(Vector3 { x: scale, y: scale, z: 1.0 })?;
+        self.root.SetRotationAngleInDegrees(degrees)?;
         self.root.SetOpacity(opacity)
     }
 }

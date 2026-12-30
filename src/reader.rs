@@ -7,7 +7,8 @@ use crate::{
     marks::{grown, readable},
     ocr::{self, Line},
     store::Kind as Keep,
-    theme::Theme,
+    motion,
+    theme::{self, Morph, Theme},
     translate,
     ui::*,
     win,
@@ -82,6 +83,7 @@ pub struct Reader {
     surface: Option<Surface>,
     bitmap: Option<ID2D1Bitmap1>,
     theme: Theme,
+    morph: Option<Morph>,
     mem: Mem,
     input: Input,
     canvas: Canvas,
@@ -102,6 +104,8 @@ pub struct Reader {
     eager: bool,
     error: Option<String>,
     note: Option<(String, Instant)>,
+    /// The last thing said over the picture, for while it fades away.
+    said: (String, bool),
     sel: Option<(Spot, Spot)>,
     drag: bool,
     pan: Option<(f32, f32)>,
@@ -132,6 +136,7 @@ pub fn open(src: Arc<Snip>, translate: bool) -> windows::core::Result<HWND> {
         surface: None,
         bitmap: None,
         theme,
+        morph: None,
         mem: Mem::default(),
         input: Input::default(),
         canvas: Canvas::new(c.ed_wheel == Wheel::Zoom),
@@ -150,6 +155,7 @@ pub fn open(src: Arc<Snip>, translate: bool) -> windows::core::Result<HWND> {
         eager: translate || c.translate_auto,
         error: None,
         note: None,
+        said: Default::default(),
         sel: None,
         drag: false,
         pan: None,
@@ -622,8 +628,13 @@ impl Reader {
         let mut close = false;
         // Copying sits at the right edge, where Done is in the editor.
         let label = if self.picked().is_some() { "Copy selected" } else { "Copy all" };
+        let k = ui.m.ramp(hash("ready"), ready as u8 as f32, motion::CONTENT_IN);
+        let sheet = ready && ui.sheet(r(0.0, 0.0, w, BAR), k);
         if ready && ui.button("copytext", label, r(w - 122.0, 8.0, 114.0, 32.0), Kind::Primary) {
             close = self.copy();
+        }
+        if sheet {
+            s.unveil();
         }
         let icon = |g: char| move |s: &Surface, a: R, c: Rgba| s.icon(g, a, 15.0, c);
         let what = if self.translated { "translated picture" } else { "picture" };
@@ -640,6 +651,7 @@ impl Reader {
         }
         // Translation on the left.
         if ready {
+            let sheet = ui.sheet(r(0.0, 0.0, w, BAR), k);
             let label = if self.translated { "Show original" } else { "Translate" };
             if ui.button("translate", label, r(8.0, 8.0, 116.0, 32.0), Kind::Normal) {
                 if self.translated {
@@ -656,6 +668,9 @@ impl Reader {
                 if self.translated || self.done_for.is_some() || self.working && self.read.is_some() {
                     self.translate(h);
                 }
+            }
+            if sheet {
+                s.unveil();
             }
         }
         close
@@ -704,9 +719,13 @@ impl View for Reader {
             }
             win::RETHEME => {
                 let c = config::get();
-                self.theme = Theme::resolve(&c, None);
+                let new = Theme::resolve(&c, None);
+                self.morph = Morph::start(&self.theme, self.morph.take(), new);
+                if self.morph.is_none() {
+                    self.theme = new;
+                    win::dress(h, &self.theme, c.corners, false);
+                }
                 self.canvas.wheel_zooms = c.ed_wheel == Wheel::Zoom;
-                win::dress(h, &self.theme, c.corners, false);
                 self.place();
                 win::redraw(h);
                 Some(LRESULT(0))
@@ -716,6 +735,7 @@ impl View for Reader {
     }
 
     fn frame(&mut self, h: HWND) -> Next {
+        let morphing = theme::change(&mut self.theme, &mut self.morph, h);
         let (pw, ph) = win::client_px(h);
         let k = win::dpi(h);
         let ok = match &mut self.surface {
@@ -767,6 +787,7 @@ impl View for Reader {
             }
             self.input.keys = rest;
         }
+        self.canvas.still = self.theme.still;
         self.canvas.layout(view.inset(16.0), self.px.w as f32, self.px.h as f32, one);
         let at = self.canvas.at;
         let s = self.surface.take().unwrap();
@@ -782,7 +803,7 @@ impl View for Reader {
             if at.k > one * 2.5 { s.blocks(b, full) } else { s.image(b, full, 1.0) }
         }
         let (ease, seen) = self.fade;
-        if self.translated {
+        if self.translated || ease > 0.01 {
             s.zoomed(at.k, at.x, at.y);
             self.patches.iter().for_each(|p| paint(&s, p));
             s.unzoomed();
@@ -796,9 +817,9 @@ impl View for Reader {
             at.rect(r(x0.min(x1), row.y, (x1 - x0).abs(), row.h))
         };
         let blue = Rgba::hex(0x3B8CFF);
-        if c.text_marks && !self.translated {
+        if c.text_marks {
             for row in &self.rows {
-                s.fill(grown(span(row, 0, row.chars.len()), 2.0), 3.0, blue.alpha(0.13 * seen));
+                s.fill(grown(span(row, 0, row.chars.len()), 2.0), 3.0, blue.alpha(0.13 * seen * (1.0 - ease)));
             }
         }
         if let Some((a, b)) = self.sel {
@@ -813,7 +834,7 @@ impl View for Reader {
         s.unclip();
 
         let mut ui = Ui::new(&s, &t, &mut mem, &mut input);
-        self.fade.0 = ui.m.ease(hash("patches"), self.translated as u8 as f32, 60.0);
+        self.fade.0 = ui.m.ease(hash("patches"), self.translated as u8 as f32, 160.0);
         self.fade.1 = ui.m.ease(hash("seen"), (!self.rows.is_empty()) as u8 as f32, 220.0);
         let had = ui.taken();
         let close = self.toolbar(&mut ui, w, h);
@@ -825,25 +846,31 @@ impl View for Reader {
             (Some(r), _) => format!("{words} {}, read as {}", if words == 1 { "word" } else { "words" }, ocr::language_name(&r.lang)),
             _ => String::new(),
         };
-        s.text(&left, r(14.0, foot.y, w * 0.4, FOOT), CAPTION, t.text2);
+        ui.label(hash("left"), &left, r(14.0, foot.y, w * 0.4, FOOT), CAPTION, t.text2);
         if self.note.as_ref().is_some_and(|n| n.1.elapsed().as_secs_f32() > 2.5) {
             self.note = None;
         }
         // The main thing to say gets a place over the picture; small things stay at the bottom.
-        if let Some((n, _)) = &self.note {
-            s.text(n, r(w * 0.4, foot.y, w * 0.2, FOOT), CAPTION.center(), t.text);
-        }
+        let note = self.note.as_ref().map_or("", |n| &n.0);
+        ui.label(hash("note"), note, r(w * 0.4, foot.y, w * 0.2, FOOT), CAPTION.center(), t.text);
         let banner = match (self.working, &self.read, &self.error) {
             (true, None, _) => Some(("Reading the text".to_string(), false)),
             (true, Some(_), _) => Some(("Translating".to_string(), false)),
             (_, _, Some(e)) => Some((e.clone(), true)),
             _ => None,
         };
-        if let Some((text, bad)) = banner {
+        let up = ui.m.ramp(hash("banner"), banner.is_some() as u8 as f32, motion::POPOVER);
+        if let Some(b) = banner {
+            self.said = b;
+        }
+        if up > 0.0 {
+            let ((text, bad), up) = (self.said.clone(), motion::ease(up));
+            let sheet = ui.sheet(view, up);
             let tw = (s.measure(&text, BODY, 900.0).0 + 54.0).min(w - 24.0);
-            let a = r((w - tw) / 2.0, view.bottom() - 52.0, tw, 40.0);
+            let tw = ui.m.ease(hash("bannerwide"), tw, 140.0);
+            let a = r((w - tw) / 2.0, view.bottom() - 52.0 + 10.0 * (1.0 - up), tw, 40.0);
             s.fill(r(a.x - 2.0, a.y, a.w + 4.0, a.h + 4.0), t.rad(9.0, 18.0) + 2.0, Rgba(0.0, 0.0, 0.0, 0.12));
-            s.fill(a, t.rad(9.0, 18.0), t.sm.map_or(t.bg, |x| x.solid));
+            s.fill(a, t.rad(9.0, 18.0), t.pick(t.bg, |x| x.solid));
             s.stroke(a, t.rad(9.0, 18.0), t.edge, 1.0);
             if bad {
                 s.icon(glyph::WARN, r(a.x + 10.0, a.y, 22.0, a.h), 15.0, t.danger);
@@ -855,7 +882,10 @@ impl View for Reader {
                     s.circle(a.x + 15.0 + n as f32 * 7.0, a.mid().1, 2.2, t.accent_text.alpha(k));
                 }
             }
-            s.text(&text, r(a.x + 40.0, a.y, a.w - 48.0, a.h), BODY, t.text);
+            ui.label(hash("said"), &text, r(a.x + 40.0, a.y, a.w - 48.0, a.h), BODY, t.text);
+            if sheet {
+                s.unveil();
+            }
         }
         let fitted = self.canvas.fitted();
         let label = format!("{:.0}%", at.k / one * 100.0);
@@ -866,7 +896,7 @@ impl View for Reader {
         let over = !had && !ui.taken() && ui.i.inside && view.has(ui.i.x, ui.i.y);
         ui.finish();
         let drawn = s.end();
-        let (busy, wake) = (mem.busy, mem.wake);
+        let (busy, wake) = (mem.busy || morphing || self.canvas.moving, mem.wake);
         (self.mem, self.input, self.surface) = (mem, input, Some(s));
         if let Err(e) = drawn {
             crate::log(&format!("text preview lost its surface: {e}"));
