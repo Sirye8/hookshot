@@ -78,6 +78,8 @@ pub enum Act {
 }
 
 pub enum Ev {
+    /// A picture from the clipboard, the clipboard's state, the program it shows, and whether it was edited.
+    Snipped(Vec<u8>, u32, String, bool),
     Act(u64, Act),
     Progress(u64, f32),
     Fallback(u64, Service),
@@ -117,6 +119,8 @@ pub enum Ev {
     Quit,
 }
 
+/// Counts what lands on the clipboard, so that nobody waits for a picture that is gone.
+static LANDED: AtomicU64 = AtomicU64::new(0);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 static QUEUE: Mutex<VecDeque<Ev>> = Mutex::new(VecDeque::new());
 
@@ -169,6 +173,12 @@ struct App {
     /// Waiting for Windows to save the file of this snip, and the clipboard state it had.
     file_wait: Option<(Arc<Snip>, u32, u32)>,
     front: String,
+    /// The last program in front that wasn't Snipping Tool.
+    before: String,
+    /// When Snipping Tool last put something on the clipboard.
+    snipped: Option<Instant>,
+    /// When the clipboard last changed.
+    changed: Option<Instant>,
     paused: bool,
     tray: bool,
     update: Option<String>,
@@ -269,6 +279,10 @@ pub fn forward(args: &[String]) -> bool {
 }
 
 extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    let exe = sys::exe_of_window(unsafe { GetForegroundWindow() });
+    if !clip::is_snipping_tool(&exe) {
+        APP.with_borrow_mut(|a| a.before = exe);
+    }
     // A program often becomes fullscreen just after it comes to the front.
     unsafe { SetTimer(Some(main_hwnd()), T_FRONT, 250, None) };
 }
@@ -282,10 +296,20 @@ extern "system" fn main_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             },
             WM_CLIPBOARDUPDATE => {
                 let now = clip::landed();
+                APP.with_borrow_mut(|a| a.changed = Some(Instant::now()));
+                // What we put there ourselves is the same snip again.
+                if !now.owner.eq_ignore_ascii_case("Hookshot.exe") {
+                    LANDED.fetch_add(1, Ordering::Relaxed);
+                }
                 // Snipping Tool writes twice per snip, and every stroke in its editor writes again.
                 if now.has_image && !now.owner.eq_ignore_ascii_case("Hookshot.exe") {
-                    let editing = now.front.eq_ignore_ascii_case("SnippingTool.exe");
-                    APP.with_borrow_mut(|a| a.front = now.front);
+                    let editing = now.editing;
+                    APP.with_borrow_mut(|a| {
+                        a.front = if editing || !clip::is_snipping_tool(&now.front) { now.front } else { a.before.clone() };
+                        if clip::is_snipping_tool(&now.owner) {
+                            a.snipped = Some(Instant::now());
+                        }
+                    });
                     // Win+PrtSc needs a moment to save the file we recognise it by.
                     let snipping = now.owner.eq_ignore_ascii_case("SnippingTool.exe");
                     let wait = if editing { 900 } else if snipping { 120 } else { 400 };
@@ -365,10 +389,21 @@ extern "system" fn main_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 // ---- snips arriving ----
 
+/// How long a snip waits for the clipboard before we give up on it.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// How long the clipboard has to be left alone before we add the file to it.
+const QUIET: Duration = Duration::from_millis(900);
+
+/// Did this come from Snipping Tool? After a big snip it sometimes leaves the clipboard without an owner,
+/// so one without any still counts when Snipping Tool wrote just before.
+fn from_snipping_tool(owner: &str, last: Option<Duration>) -> bool {
+    clip::is_snipping_tool(owner) || owner.is_empty() && last.is_some_and(|t| t < PATIENCE)
+}
+
 fn captured() {
     let c = config::get();
     let now = clip::landed();
-    let snipping = ["SnippingTool.exe", "ScreenClippingHost.exe"].iter().any(|n| now.owner.eq_ignore_ascii_case(n));
+    let snipping = from_snipping_tool(&now.owner, APP.with_borrow(|a| a.snipped.map(|t| t.elapsed())));
     // Win+PrtSc has no telltale owner, but it always saves a file at the same moment.
     let wanted = if snipping { c.snips } else { c.winprtsc && sys::recent_screenshot(Duration::from_secs(2)).is_some() };
     let (paused, front) = APP.with_borrow(|a| (a.paused, a.front.clone()));
@@ -379,9 +414,22 @@ fn captured() {
     if edited && !c.edits {
         return;
     }
-    let Some(png) = clip::get_image() else { return };
+    let (mine, start) = (LANDED.load(Ordering::Relaxed), Instant::now());
+    sys::aside(move || {
+        let current = || LANDED.load(Ordering::Relaxed) == mine;
+        match clip::wait_for_image(|| current() && start.elapsed() < PATIENCE) {
+            Some((png, seq)) => post(Ev::Snipped(png, seq, front, edited)),
+            // Whatever came after it gets a turn of its own.
+            None if !current() => {}
+            None => crate::log("gave up on a snip: another program kept the clipboard"),
+        }
+    });
+}
+
+/// We have our own copy of a snip. From here on it doesn't matter what happens to the clipboard.
+fn snipped(png: Vec<u8>, seq: u32, front: String, edited: bool) {
+    let c = config::get();
     let print = history::fingerprint(&png);
-    let seq = clip::sequence();
     let keep_file = c.paste_file || c.btn_folder || c.btn_delete;
     // Opening a snip to edit copies it again before anything was drawn on it.
     let untouched = edited && APP.with_borrow(|a| a.snips.front().cloned()).is_some_and(|s| same_picture(&s.data, &png));
@@ -488,8 +536,16 @@ fn find_file() {
     }
     let file = found.or_else(|| sys::temp_copy(&snip.data, snip.id));
     *snip.file.lock().unwrap() = file.clone();
-    // Only if nothing else was copied in the meantime.
+    // Only if nothing else was copied in the meantime, and after everyone who reads what is copied,
+    // like a clipboard history, had a chance to: what we put there asks them to leave it out.
     if config::get().paste_file && clip::sequence() == seq {
+        let calm = APP.with_borrow(|a| a.changed.is_none_or(|t| t.elapsed() > QUIET));
+        if clip::busy() || !calm {
+            // `tries` no longer counts: the file is known now.
+            APP.with_borrow_mut(|a| a.file_wait = Some((snip, seq, u32::MAX)));
+            unsafe { SetTimer(h, T_FILE, 150, None) };
+            return;
+        }
         clip::set_snip(&snip.data, file.as_deref(), None);
     }
 }
@@ -1331,6 +1387,7 @@ fn handle(e: Ev) {
                 win::redraw(h);
             }
         }
+        Ev::Snipped(png, seq, front, edited) => snipped(png, seq, front, edited),
         Ev::Closed(h) => {
             let ids: Vec<u64> = APP.with_borrow_mut(|a| {
                 a.popups.retain(|p| p.0.0 as isize != h);
@@ -1536,6 +1593,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_snip_without_an_owner_still_counts() {
+        let s = |n| Some(Duration::from_secs(n));
+        assert!(from_snipping_tool("SnippingTool.exe", None));
+        assert!(from_snipping_tool("", s(1)));
+        assert!(!from_snipping_tool("", None) && !from_snipping_tool("", s(60)));
+        assert!(!from_snipping_tool("mspaint.exe", s(1)));
+    }
     #[test]
     fn versions() {
         assert!(newer("v1.10", "1.9.0") && newer("v2.0", "1.9.0"));

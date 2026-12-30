@@ -54,7 +54,20 @@ pub fn running_apps() -> Vec<String> {
     v
 }
 
-/// Does this window cover its whole monitor, taskbar included? The desktop doesn't count.
+/// Does this window reach every edge of its monitor?
+pub fn covers_screen(h: HWND) -> bool {
+    unsafe {
+        let (mut w, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+        GetWindowRect(h, &mut w).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
+            && w.left <= m.rcMonitor.left
+            && w.top <= m.rcMonitor.top
+            && w.right >= m.rcMonitor.right
+            && w.bottom >= m.rcMonitor.bottom
+    }
+}
+
+/// Is a program running fullscreen in this window, over the taskbar? The desktop doesn't count.
 pub fn is_fullscreen(h: HWND) -> bool {
     unsafe {
         if h.is_invalid() || h == GetShellWindow() || h == GetDesktopWindow() {
@@ -62,19 +75,14 @@ pub fn is_fullscreen(h: HWND) -> bool {
         }
         let mut class = [0u16; 32];
         let n = GetClassNameW(h, &mut class) as usize;
-        if matches!(String::from_utf16_lossy(&class[..n]).as_str(), "WorkerW" | "Progman" | "XamlExplorerHostIslandWindow") {
+        // Parts of the desktop, from Windows or from a replacement for its taskbar.
+        let desktop = ["WorkerW", "Progman", "XamlExplorerHostIslandWindow", "SmoothShell"];
+        if desktop.contains(&String::from_utf16_lossy(&class[..n]).as_str()) {
             return false;
         }
-        let (mut w, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
         // A maximised window has a caption and stops at the taskbar; a fullscreen one has neither.
         let style = GetWindowLongW(h, GWL_STYLE) as u32;
-        GetWindowRect(h, &mut w).is_ok()
-            && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
-            && style & WS_CAPTION.0 != WS_CAPTION.0
-            && w.left <= m.rcMonitor.left
-            && w.top <= m.rcMonitor.top
-            && w.right >= m.rcMonitor.right
-            && w.bottom >= m.rcMonitor.bottom
+        style & WS_CAPTION.0 != WS_CAPTION.0 && covers_screen(h)
     }
 }
 

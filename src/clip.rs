@@ -4,22 +4,25 @@ use std::path::Path;
 use windows::Win32::{
     Foundation::*,
     System::{DataExchange::*, Memory::*, Ole::*},
-    UI::{Shell::DROPFILES, WindowsAndMessaging::GetForegroundWindow},
+    UI::{Shell::DROPFILES, WindowsAndMessaging::*},
 };
 use windows::core::*;
 
 /// Clipboard access that always closes again.
 struct Open;
 impl Open {
+    /// For writing: whoever has the clipboard now gets up to a second to finish.
     fn new() -> Option<Open> {
+        Open::within(100)
+    }
+    fn within(tries: u32) -> Option<Open> {
         // Another program may hold the clipboard for a moment.
-        for _ in 0..20 {
+        for _ in 0..tries {
             if unsafe { OpenClipboard(Some(main_hwnd())) }.is_ok() {
                 return Some(Open);
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        crate::log("clipboard stayed locked by another program");
         None
     }
 }
@@ -69,36 +72,77 @@ pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
+/// Programs that put snips on the clipboard.
+pub fn is_snipping_tool(exe: &str) -> bool {
+    ["SnippingTool.exe", "ScreenClippingHost.exe"].iter().any(|n| exe.eq_ignore_ascii_case(n))
+}
+
 /// What just landed on the clipboard.
 pub struct Landed {
     pub owner: String,
     /// The program in front, i.e. what was most likely captured.
     pub front: String,
     pub has_image: bool,
+    /// Snipping Tool's own window is in front, not the dimmed screen you select on.
+    pub editing: bool,
 }
 pub fn landed() -> Landed {
     unsafe {
         let has_image = IsClipboardFormatAvailable(format(w!("PNG"))).is_ok()
             || IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok()
             || IsClipboardFormatAvailable(CF_BITMAP.0 as u32).is_ok();
+        let front = GetForegroundWindow();
+        let exe = sys::exe_of_window(front);
         Landed {
+            editing: is_snipping_tool(&exe) && !sys::covers_screen(front),
             owner: GetClipboardOwner().map(sys::exe_of_window).unwrap_or_default(),
-            front: sys::exe_of_window(GetForegroundWindow()),
+            front: exe,
             has_image,
         }
     }
 }
 
+/// Is another program using the clipboard right now? Only looks, so it can't get in anyone's way.
+pub fn busy() -> bool {
+    unsafe { GetOpenClipboardWindow() }.is_ok()
+}
+
 /// The clipboard image as PNG. Uses the original bytes when there are any.
 pub fn get_image() -> Option<Vec<u8>> {
-    let raw = {
-        let _c = Open::new()?;
-        if let Some(png) = read(format(w!("PNG"))).filter(|p| p.starts_with(b"\x89PNG")) {
-            return Some(png);
-        }
-        read(CF_DIB.0 as u32)?
-    };
+    image_in(Open::new()?)
+}
+fn image_in(open: Open) -> Option<Vec<u8>> {
+    if let Some(png) = read(format(w!("PNG"))).filter(|p| p.starts_with(b"\x89PNG")) {
+        return Some(png);
+    }
+    let raw = read(CF_DIB.0 as u32)?;
+    drop(open);
     dib_to_png(&raw)
+}
+
+/// Our own copy of a picture that just landed, read on a thread of its own.
+///
+/// Snipping Tool only turns a snip into a PNG when somebody asks for it. With a big, detailed one that
+/// takes most of a second, and the clipboard is locked all that time for whoever asked first. So wait
+/// for our turn, for as long as `go_on` says. `None` if it said no, or if there is no picture any more.
+/// Comes with the state the clipboard had then.
+pub fn wait_for_image(go_on: impl Fn() -> bool) -> Option<(Vec<u8>, u32)> {
+    unsafe {
+        // Windows lets everyone in who names the same window, so this thread needs one of its own.
+        let h = CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).ok()?;
+        let mut got = None;
+        while go_on() {
+            if !busy() && OpenClipboard(Some(h)).is_ok() {
+                got = image_in(Open).map(|png| (png, sequence()));
+                if got.is_some() || IsClipboardFormatAvailable(CF_DIB.0 as u32).is_err() {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let _ = DestroyWindow(h);
+        got
+    }
 }
 
 /// Wrap a DIB in a BMP header so the normal decoder can read it.
