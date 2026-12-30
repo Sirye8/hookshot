@@ -244,6 +244,10 @@ pub fn run(first: Vec<String>) -> Result<()> {
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
+            // Windows lets the front window paint first, every time. Two that move at once take turns.
+            if m.message == WM_PAINT {
+                win::paint_others(m.hwnd);
+            }
             // Windows holds timers back while there is painting to do, and an animation always has some.
             while m.message == WM_PAINT && PeekMessageW(&mut t, None, WM_TIMER, WM_TIMER, PM_REMOVE).as_bool() {
                 DispatchMessageW(&t);

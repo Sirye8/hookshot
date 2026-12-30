@@ -161,6 +161,20 @@ pub fn dress(h: HWND, t: &Theme, corners: Corners, popup: bool) {
     }
 }
 
+/// Paint every other window of this thread that is waiting for it.
+pub fn paint_others(but: HWND) {
+    unsafe extern "system" fn each(h: HWND, but: LPARAM) -> BOOL {
+        unsafe {
+            if h.0 as isize != but.0 && GetUpdateRect(h, None, false).as_bool() {
+                let _ = UpdateWindow(h);
+            }
+        }
+        TRUE
+    }
+    unsafe {
+        let _ = EnumThreadWindows(windows::Win32::System::Threading::GetCurrentThreadId(), Some(each), LPARAM(but.0 as isize));
+    }
+}
 pub fn redraw(h: HWND) {
     unsafe {
         let _ = InvalidateRect(Some(h), None, false);
