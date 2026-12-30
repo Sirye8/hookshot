@@ -26,6 +26,17 @@ Under **Popup** you can change its layout (Card, Compact or Large), position, si
 
 <img alt="The popup settings with a slider for each distance" src="images/panel-popup.png" width="640">
 
+**Animation** decides how the popup comes and goes:
+
+| Choice | What it does |
+| --- | --- |
+| Slide | Moves in from the top or bottom |
+| Magnetic | Shoots out of the edge of the screen as a small drop, then snaps to its full size. It's pulled back into the edge when it leaves |
+| Fade | Appears where it is |
+| None | No movement |
+
+With Magnetic you also get **Comes out of**. Choose an edge, or leave it at Nearest to use the one closest to the popup. **Animation speed** sets the pace.
+
 With more than one screen, **Show on** decides where it appears:
 
 | Choice | Where the popup shows |
@@ -41,7 +52,7 @@ Pick one of eight themes, or let Hookshot follow Windows. You can also change th
 
 ### The smooth look
 
-The smooth look is off at first. With it on, the popup, the menus and every window get blurred glass, round shapes, soft shadows and springy motion, like [smooth](https://github.com/fursonek/smooth). You don't need smooth for it. When you turn it off, your usual theme is back.
+The smooth look is off at first. With it on, the popup, the menus and every window get blurred glass, round shapes, soft shadows and springy motion, like [smooth](https://github.com/fursonek/smooth). You don't need smooth for it. When you turn it off, your usual theme is back. Everything that's open turns from one look into the other while you watch, and you can switch back halfway.
 
 <img alt="The Appearance page in the smooth look" src="images/panel-smooth.png" width="640">
 
@@ -51,12 +62,19 @@ If you do use smooth, **Match my smooth settings** takes the colours, glass, cor
 | --- | --- |
 | Theme | Like Windows, dark or light |
 | Accent | From your wallpaper, from Windows or your own colour |
+| Colour from the picture | The popup takes its accent from the snip it shows |
 | Background | **Live** blurs what's behind, **Wallpaper** only shows your wallpaper, **Solid** has no glass |
 | Tint, shadows, round corners | A slider for each |
 | Border | Normal, off or clearer |
 | Save power | Swaps live glass for the wallpaper and calms the motion. Always, never or when Windows saves power |
 | Typeface | Any font on your PC |
 | Animations | On, off or like Windows, springy or calm, at three speeds |
+| Scroll long titles | Text that doesn't fit passes by instead of being cut off |
+| Glow at the screen edge | A short light where the popup comes in |
+| Magnify icons | They grow as the pointer comes near. You choose how much |
+| Let icons hop | On a click, and when an upload is done |
+
+Two more are at the end of the page: **Fly the snip into the popup** and **Move under the pointer**. In this look, a picture you drag out of the popup hangs on the pointer and tilts as you move it.
 
 Live glass needs **Transparency effects** turned on in Windows. Without them the background is solid.
 

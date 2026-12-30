@@ -39,7 +39,8 @@ Nothing is uploaded until you press **Upload**, unless you tell Hookshot to do i
 - **Translation on the picture.** The translated text is drawn where the original was. Google, MyMemory or DeepL.
 - **Pastes as a picture and as a file.** Paste a snip into a chat or straight into a folder.
 - **Themes.** Eight of them, including OLED black, or it follows Windows. You can change the blur, transparency, accent colour and popup layout too.
-- **A glass look, if you want it.** The smooth look has blurred glass, round shapes and springy motion, in the style of the taskbar replacement [smooth](https://github.com/fursonek/smooth). If you use smooth, Hookshot can match your settings. It's off until you turn it on.
+- **A glass look, if you want it.** The smooth look has blurred glass, round shapes and springy motion, in the style of the taskbar replacement [smooth](https://github.com/fursonek/smooth). If you use smooth, Hookshot can match your settings. It's off until you turn it on, and then every open window changes over while you watch.
+- **A popup that snaps into place.** It can slide in, fade in, or shoot out of the edge of the screen as a small drop that grows to its full size.
 - **Small.** It's a single 1.5 MB program that waits in the tray. Hookshot itself has no account, ads or tracking.
 
 <p align="center">
